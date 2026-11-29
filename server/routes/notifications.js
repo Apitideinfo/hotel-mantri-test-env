@@ -284,8 +284,9 @@ router.post('/invoice/whatsapp', requireHotelAccess, async (req, res) => {
     const hotelName = invoice.hotels?.hotel_name || 'Hotel Mantri';
     const invoiceNumber = invoice.invoice_number || 'DRAFT';
 
-    // 2. Validate phone
-    const rawPhone = (phoneNumber || '').replace(/\D/g, '');
+    // 2. Validate & normalize phone cleanly (no duplicate 91 prefix)
+    const phoneNorm = normalizeWhatsAppPhone(phoneNumber);
+    const rawPhone = phoneNorm.valid ? phoneNorm.normalized : (phoneNumber || '').replace(/\D/g, '');
     if (!rawPhone || rawPhone.length < 7) {
       return res.status(400).json({
         success: false,
@@ -307,7 +308,7 @@ router.post('/invoice/whatsapp', requireHotelAccess, async (req, res) => {
       'Thank you for your stay! ðŸ™',
     ].filter(line => line !== null).join('\n');
 
-    const whatsappUrl = `https://wa.me/${rawPhone}?text=${encodeURIComponent(waText)}`;
+    const whatsappUrl = buildWhatsAppDirectUrl(rawPhone, waText);
 
     // Dispatch via Meta WhatsApp provider
     const sendResult = await sendWhatsAppMessage({ to: rawPhone, text: waText });

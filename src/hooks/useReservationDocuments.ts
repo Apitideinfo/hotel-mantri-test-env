@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import {
   getReservationConfirmationData,
   sendReservationConfirmationEmail,
@@ -142,8 +142,9 @@ export const useReservationDocuments = ({
       if (err?.whatsappDirectUrl) {
         fallbackUrl = err.whatsappDirectUrl;
       } else if (cleanPhone) {
-        const msg = `Dear ${guestName},\n\nYour reservation details at ${hotelName}:\nðŸ¨ Room: ${roomNo} (${roomCategoryName || 'Room'})\nðŸ“… Check-In: ${fmtDate(checkIn)}\nðŸ“… Check-Out: ${fmtDate(checkOut)}\nðŸŒ™ Nights: ${nights}\nðŸ’° Rate: â‚¹${fmtInt(rate)}/night\nðŸ’µ Total: â‚¹${fmtInt(rate * nights)}\n\nWe look forward to hosting you!`;
-        const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+        const msg = `Dear ${guestName},\n\nYour reservation details at ${hotelName}:\n🏨 Room: ${roomNo} (${roomCategoryName || 'Room'})\n📅 Check-In: ${fmtDate(checkIn)}\n📅 Check-Out: ${fmtDate(checkOut)}\n🌙 Nights: ${nights}\n💰 Rate: ₹${fmtInt(rate)}/night\n💵 Total: ₹${fmtInt(rate * nights)}\n\nWe look forward to hosting you!`;
+        const digits = cleanPhone.startsWith('9191') && cleanPhone.length === 14 ? cleanPhone.slice(2) : cleanPhone.startsWith('0') && cleanPhone.length === 11 ? cleanPhone.slice(1) : cleanPhone;
+        const waPhone = digits.length === 10 ? `91${digits}` : digits;
         fallbackUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
       }
       setDocFallbackUrl(fallbackUrl);

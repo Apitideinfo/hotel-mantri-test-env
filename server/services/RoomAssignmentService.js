@@ -1399,10 +1399,12 @@ export const autoAssignPhysicalRoom = async ({
   }
 
   // Filter out rooms with explicit non-assignable statuses or already assigned in current multi-room batch
-  const nonAssignableStatuses = new Set(['blocked', 'maintenance', 'out of service', 'out of order']);
+  const nonAssignableStatuses = new Set(['blocked', 'maintenance', 'out of service', 'out of order', 'outoforder']);
   const excludeSet = new Set((excludeRoomIds || []).map(String));
   const eligibleRooms = candidateRooms.filter(
-    r => !excludeSet.has(String(r.id)) && !nonAssignableStatuses.has(String(r.room_status || '').toLowerCase())
+    r => !excludeSet.has(String(r.id)) &&
+         !nonAssignableStatuses.has(String(r.room_status || '').toLowerCase()) &&
+         !nonAssignableStatuses.has(String(r.housekeeping_status || '').toLowerCase())
   );
 
   if (eligibleRooms.length === 0) {

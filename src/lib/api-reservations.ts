@@ -1,4 +1,4 @@
-﻿import { supabase } from './supabase';
+import { supabase } from './supabase';
 import { getCurrentHotelId, getRooms, getRoomCategories, getRoomChartForDateRange } from './api';
 import { toNum, calcStayNights, isStayOverlapping, calcGstFull } from './calc';
 import { dispatchChannelEvent } from './api-channel';
@@ -731,42 +731,25 @@ export const deleteReservation = async (id: string): Promise<Reservation | null>
   return existing as Reservation | null;
 };
 
-export const deleteAllReservations = async (): Promise<DeleteReservationsResult> => {
-  const hotelId = getCurrentHotelId();
+export const deleteAllReservations = async (
+  confirmation = 'DELETE ALL RESERVATIONS',
+  reason = 'Super Admin bulk reservation deletion',
+): Promise<DeleteReservationsResult> => {
+  const res = await apiFetch('/api/reservations/delete-all', {
+    method: 'POST',
+    body: JSON.stringify({ confirmation, reason }),
+  });
 
-  // 1. Fetch count and list of active reservations before deletion (for undo restoration)
-  const { data: list } = await supabase
-    .from('reservations')
-    .select('*')
-    .eq('hotel_id', hotelId);
-
-  const count = list?.length || 0;
-  if (count === 0) return { count: 0, deleted: [] };
-
-  // 2. Unlink any room chart entries pointing to reservations
-  await supabase
-    .from('room_chart_entries')
-    .update({ reservation_id: null })
-    .eq('hotel_id', hotelId);
-
-  // 3. Delete linked alerts and groups
-  await supabase.from('reservation_alerts').delete().eq('hotel_id', hotelId);
-  await supabase.from('reservation_groups').delete().eq('hotel_id', hotelId);
-
-  // 4. Delete all reservations for this hotel
-  const { error } = await supabase
-    .from('reservations')
-    .delete()
-    .eq('hotel_id', hotelId);
-  if (error) throw error;
-
-  // 5. Notify channels & dispatch local sync events
+  // Notify channels & dispatch local sync events
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
     window.dispatchEvent(new CustomEvent('hotel_mantri_availability_updated'));
   }
 
-  return { count, deleted: (list as Reservation[]) || [] };
+  return {
+    count: Number(res?.count) || 0,
+    deleted: (res?.deleted as Reservation[]) || [],
+  };
 };
 
 export const bulkDeleteReservations = async (ids: string[]): Promise<DeleteReservationsResult> => {
@@ -1334,7 +1317,7 @@ export const extendReservation = async (params: {
   return updated as Reservation;
 };
 
-// â”€â”€ Phase 9: Drag & Drop â€” Move Reservation â”€â”€
+// ── Phase 9: Drag & Drop — Move Reservation ──
 
 export const moveReservation = async (params: {
   reservationId: string;
@@ -1397,7 +1380,7 @@ export const moveReservation = async (params: {
   return updated as Reservation;
 };
 
-// â”€â”€ Phase 9: Split Reservation â”€â”€
+// ── Phase 9: Split Reservation ──
 
 export const splitReservation = async (params: {
   reservationId: string;
@@ -1469,7 +1452,7 @@ export const splitReservation = async (params: {
   return newRes as Reservation;
 };
 
-// â”€â”€ Phase 9: Group Bookings â”€â”€
+// ── Phase 9: Group Bookings ──
 
 export const createGroupBooking = async (params: {
   group: ReservationGroupInput;
@@ -1578,7 +1561,7 @@ export const getGroupReservations = async (groupId: string): Promise<Reservation
   });
 };
 
-// â”€â”€ Phase 9: Rate Plans â”€â”€
+// ── Phase 9: Rate Plans ──
 
 export const getRatePlans = async (): Promise<RatePlan[]> => {
   const { data, error } = await supabase
@@ -1620,7 +1603,7 @@ export const getApplicableRate = (plan: RatePlan, date: string): number => {
   return plan.base_rate;
 };
 
-// â”€â”€ Phase 9: Waitlist â”€â”€
+// ── Phase 9: Waitlist ──
 
 export const getWaitlist = async (status?: WaitlistStatus): Promise<WaitlistEntry[]> => {
   let q = supabase
@@ -1693,7 +1676,7 @@ export const checkWaitlistAvailability = async (): Promise<WaitlistEntry[]> => {
   return notified;
 };
 
-// â”€â”€ Phase 9: Room Blocks â”€â”€
+// ── Phase 9: Room Blocks ──
 
 export const getRoomBlocks = async (): Promise<RoomBlock[]> => {
   const { data, error } = await supabase
@@ -1740,7 +1723,7 @@ export const deleteRoomBlock = async (id: string): Promise<void> => {
   }
 };
 
-// â”€â”€ Phase 9: Bulk Operations â”€â”€
+// ── Phase 9: Bulk Operations ──
 
 export const bulkCheckIn = async (reservationIds: string[]): Promise<Reservation[]> => {
   const results: Reservation[] = [];
@@ -1769,7 +1752,7 @@ export const bulkCancel = async (reservationIds: string[]): Promise<Reservation[
   return results;
 };
 
-// â”€â”€ Phase 9: Alerts â”€â”€
+// ── Phase 9: Alerts ──
 
 export interface ReservationAlert {
   type: 'overbooking' | 'duplicate' | 'guest_overlap' | 'payment_pending' | 'vip_arrival' | 'room_not_ready';
@@ -1871,7 +1854,7 @@ export const getReservationAlerts = async (reservations: Reservation[]): Promise
   return alerts;
 };
 
-// â”€â”€ Phase 9: Availability Engine â”€â”€
+// ── Phase 9: Availability Engine ──
 
 export interface RoomAvailability {
   room_no: string;
@@ -1994,7 +1977,7 @@ export const getRoomAvailabilityForDate = async (date: string): Promise<RoomAvai
   });
 };
 
-// â”€â”€ Phase 9: Room Upgrade Suggestion â”€â”€
+// ── Phase 9: Room Upgrade Suggestion ──
 
 export const suggestRoomUpgrade = async (params: {
   checkIn: string;
@@ -2026,7 +2009,7 @@ export const suggestRoomUpgrade = async (params: {
   return null;
 };
 
-// â”€â”€ Phase 9: Quick Reservation â”€â”€
+// ── Phase 9: Quick Reservation ──
 
 export const quickReservation = async (params: {
   roomNo: string;
@@ -2057,7 +2040,7 @@ export const quickReservation = async (params: {
   });
 };
 
-// â”€â”€ Phase 10: Server-side Paginated Reservations & Conflict Diagnostic â”€â”€
+// ── Phase 10: Server-side Paginated Reservations & Conflict Diagnostic ──
 
 export interface ReservationFilterParams {
   page?: number;
@@ -2466,7 +2449,7 @@ export const getReservationConfirmationData = async (
       guest = {
         id: g.id,
         name: g.name || guest.name,
-        phone: g.phone || guest.phone,
+        phone: g.mobile || g.phone || guest.phone,
         email: g.email || guest.email,
         address: g.address || guest.address,
       };
@@ -2683,9 +2666,9 @@ export const buildWhatsAppConfirmationText = (data: ReservationConfirmationData)
     `Check-out: ${data.dates.checkOut}`,
     `Nights: ${data.dates.nights}`,
     '',
-    `Grand Total: â‚¹${Math.round(data.charges.totalAmount).toLocaleString('en-IN')}`,
-    `Received: â‚¹${Math.round(data.payments.advancePaid).toLocaleString('en-IN')}`,
-    `Balance: â‚¹${Math.round(data.balance).toLocaleString('en-IN')}`,
+    `Grand Total: ₹${Math.round(Number(data.charges.totalAmount) || 0).toLocaleString('en-IN')}`,
+    `Received: ₹${Math.round(Number(data.payments.advancePaid) || 0).toLocaleString('en-IN')}`,
+    `Balance: ₹${Math.round(Number(data.balance) || 0).toLocaleString('en-IN')}`,
   ];
   return lines.join('\n');
 };

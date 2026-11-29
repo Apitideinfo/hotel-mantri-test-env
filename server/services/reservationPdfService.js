@@ -48,7 +48,8 @@ export const C = {
 // ─── Formatting Helpers ───────────────────────────────────────────────────────
 
 export const fmtRs = (n) => {
-  const num = Number(n) || 0;
+  const safe = Number(n);
+  const num = Number.isFinite(safe) ? safe : 0;
   return `Rs.${Math.round(num).toLocaleString('en-IN')}`;
 };
 
@@ -66,10 +67,11 @@ export const fmtDateReadable = (iso) => {
 
 export const calculateNights = (ciStr, coStr) => {
   if (!ciStr || !coStr) return 1;
-  const d1 = new Date(ciStr.slice(0, 10) + 'T00:00:00');
-  const d2 = new Date(coStr.slice(0, 10) + 'T00:00:00');
+  const d1 = new Date(String(ciStr).slice(0, 10) + 'T00:00:00');
+  const d2 = new Date(String(coStr).slice(0, 10) + 'T00:00:00');
+  if (!Number.isFinite(d1.getTime()) || !Number.isFinite(d2.getTime())) return 1;
   const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24));
-  return Math.max(1, diffDays);
+  return Number.isFinite(diffDays) ? Math.max(1, diffDays) : 1;
 };
 
 export const formatMealPlan = (code) => {
@@ -368,13 +370,20 @@ export const buildReservationConfirmationViewModel = async ({
   const checkOut = String(reservation.check_out_date || '').slice(0, 10);
   const nights = calculateNights(checkIn, checkOut);
 
+  const safeMoney = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+
   for (let i = 0; i < roomsList.length; i++) {
     const rm = roomsList[i];
     const catName = await resolveRoomCategoryName({ reservation: rm, hotelId });
-    const roomLabel = rm.room_no && rm.room_no.toLowerCase() !== 'unassigned' ? `Room ${rm.room_no}` : 'Unassigned';
+    const roomLabel = rm.room_no && String(rm.room_no).toLowerCase() !== 'unassigned' ? `Room ${rm.room_no}` : 'Unassigned';
     const rmNights = calculateNights(rm.check_in_date || checkIn, rm.check_out_date || checkOut);
-    const unitRate = Number(rm.rate) || (rmNights > 0 ? Math.round(Number(rm.invoice_total || 0) / rmNights) : 0);
-    const itemTotal = Number(rm.invoice_total) || (unitRate * rmNights);
+    const rawRate = safeMoney(rm.rate);
+    const rawTotal = safeMoney(rm.invoice_total);
+    const unitRate = rawRate > 0 ? rawRate : (rmNights > 0 && rawTotal > 0 ? Math.round(rawTotal / rmNights) : 0);
+    const itemTotal = rawTotal > 0 ? rawTotal : (unitRate * rmNights);
 
     roomItems.push({
       srNo: i + 1,
@@ -421,16 +430,16 @@ export const buildReservationConfirmationViewModel = async ({
   // 4. Financial totals (group-aware across all sibling rooms)
   const isGroup = roomsList.length > 1;
   const totalVal = isGroup
-    ? roomItems.reduce((acc, it) => acc + (Number(it.total) || 0), 0)
-    : (Number(reservation.invoice_total) || (Number(reservation.rate || 0) * nights));
+    ? roomItems.reduce((acc, it) => acc + safeMoney(it.total), 0)
+    : (safeMoney(reservation.invoice_total) > 0 ? safeMoney(reservation.invoice_total) : (safeMoney(reservation.rate) * nights));
 
   const paidVal = isGroup
     ? roomsList.reduce((acc, rm) => {
-        const splitSum = (Number(rm.paid_cash) || 0) + (Number(rm.paid_card) || 0) + (Number(rm.paid_upi) || 0) + (Number(rm.paid_ota) || 0);
-        const adv = Number(rm.advance_paid) || 0;
+        const splitSum = safeMoney(rm.paid_cash) + safeMoney(rm.paid_card) + safeMoney(rm.paid_upi) + safeMoney(rm.paid_ota);
+        const adv = safeMoney(rm.advance_paid);
         return acc + (adv > 0 ? adv : splitSum);
       }, 0)
-    : (Number(reservation.advance_paid) || 0);
+    : safeMoney(reservation.advance_paid);
 
   const dueVal = Math.max(0, totalVal - paidVal);
 
@@ -868,8 +877,8 @@ export const buildReservationConfirmationPdf = (options) => {
     item.roomCategory,
     item.adultsBed || `${item.adults || 2} + 0`,
     item.mealPlan,
-    Math.round(item.unitRate).toLocaleString('en-IN'),
-    Math.round(item.total).toLocaleString('en-IN'),
+    Math.round(Number(item.unitRate) || 0).toLocaleString('en-IN'),
+    Math.round(Number(item.total) || 0).toLocaleString('en-IN'),
   ]);
 
   autoTable(doc, {

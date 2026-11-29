@@ -349,7 +349,7 @@ export async function calculateAuthoritativeInventory(hotelId, startDate, endDat
       .order('sort_order', { ascending: true }),
     supabase
       .from('rooms')
-      .select('id, category_id, room_no, is_active')
+      .select('id, category_id, room_no, is_active, room_status, housekeeping_status')
       .eq('hotel_id', hotelId),
     supabase
       .from('reservations')
@@ -403,7 +403,18 @@ export async function calculateAuthoritativeInventory(hotelId, startDate, endDat
     }
   });
 
-  const activeRooms = (physicalRooms || []).filter(r => r.is_active !== false);
+  const nonSellableStatuses = new Set(['blocked', 'maintenance', 'out of service', 'out of order']);
+  const permanentlyBlockedRoomNos = new Set();
+  const activeRooms = (physicalRooms || []).filter(r => {
+    if (r.is_active === false) return false;
+    const st = String(r.room_status || '').toLowerCase();
+    const hk = String(r.housekeeping_status || '').toLowerCase();
+    if (nonSellableStatuses.has(st) || nonSellableStatuses.has(hk)) {
+      if (r.room_no) permanentlyBlockedRoomNos.add(String(r.room_no).trim().toLowerCase());
+      return false;
+    }
+    return true;
+  });
   const totalPhysicalRooms = activeRooms.length;
   const roomToCatMap = {};
   const roomNoToCatMap = {};
@@ -507,13 +518,15 @@ export async function calculateAuthoritativeInventory(hotelId, startDate, endDat
       }
     });
 
-    // Count blocked per category on this date
+    // Count blocked per category on this date (skipping rooms already excluded from physical sellable count)
     const blockedCounts = {};
     (roomBlocks || []).forEach(b => {
+      const rKey = String(b.room_no || '').trim().toLowerCase();
+      if (permanentlyBlockedRoomNos.has(rKey)) return;
       const bs = String(b.start_date).slice(0, 10);
       const be = String(b.end_date).slice(0, 10);
       if (date >= bs && date <= be) {
-        const catId = roomNoToCatMap[String(b.room_no).trim().toLowerCase()];
+        const catId = roomNoToCatMap[rKey];
         if (catId) {
           blockedCounts[catId] = (blockedCounts[catId] || 0) + 1;
         }

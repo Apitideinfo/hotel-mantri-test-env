@@ -194,6 +194,7 @@ import revenueRoutes from './routes/revenue.js';
 import laundryRoutes from './routes/laundry.js';
 import userRoutes from './routes/users.js';
 import housekeepingRoutes from './routes/housekeeping.js';
+import posRoutes from './routes/pos.js';
 import metaComplianceRoutes from './routes/metaCompliance.js';
 import onboardingRoutes from './routes/onboarding.js';
 import whatsappWebhookRoutes from './routes/whatsappWebhook.js';
@@ -342,6 +343,9 @@ app.use('/users', userRoutes);
 
 app.use('/api/housekeeping', housekeepingRoutes);
 app.use('/housekeeping', housekeepingRoutes);
+
+app.use('/api/pos', posRoutes);
+app.use('/pos', posRoutes);
 
 app.use('/api/meta', metaComplianceRoutes);
 app.use('/meta', metaComplianceRoutes);

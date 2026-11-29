@@ -543,3 +543,21 @@ export const forbidRoles = (forbiddenRoles = []) => {
   };
 };
 
+/**
+ * Middleware: Strictly requires verified platform Super Admin privilege.
+ * Rejects hotel_admin, manager, reception, accounts, housekeeping, and non-admin company users.
+ */
+export const requireSuperAdmin = (req, res, next) => {
+  const requestId = req.requestId || crypto.randomUUID();
+  if (!req.auth?.isSuperAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: 'FORBIDDEN',
+      code: 'SUPER_ADMIN_REQUIRED',
+      message: 'Access denied. Only Super Admin may perform this destructive action.',
+      requestId,
+    });
+  }
+  next();
+};
+

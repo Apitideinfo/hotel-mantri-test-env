@@ -44,8 +44,9 @@ const C = {
 // ─── Formatting Helpers ───────────────────────────────────────────────────────
 
 const fmtRs = (n: number | string | undefined | null) => {
-  const num = Number(n) || 0;
-  return `Rs.${Math.round(num).toLocaleString('en-IN')}`;
+  const num = Number(n);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `Rs.${Math.round(safe).toLocaleString('en-IN')}`;
 };
 
 const fmtDateReadable = (iso?: string | null) => {
@@ -62,10 +63,11 @@ const fmtDateReadable = (iso?: string | null) => {
 
 const calculateNights = (ciStr?: string | null, coStr?: string | null) => {
   if (!ciStr || !coStr) return 1;
-  const d1 = new Date(ciStr.slice(0, 10) + 'T00:00:00');
-  const d2 = new Date(coStr.slice(0, 10) + 'T00:00:00');
+  const d1 = new Date(String(ciStr).slice(0, 10) + 'T00:00:00');
+  const d2 = new Date(String(coStr).slice(0, 10) + 'T00:00:00');
+  if (!Number.isFinite(d1.getTime()) || !Number.isFinite(d2.getTime())) return 1;
   const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24));
-  return Math.max(1, diffDays);
+  return Number.isFinite(diffDays) ? Math.max(1, diffDays) : 1;
 };
 
 const formatMealPlan = (code?: string | null) => {
@@ -645,8 +647,8 @@ export function buildReservationConfirmationPdf(options: ReservationPdfOptions):
         catName,
         `${rm.adults || 2} Ad · ${rm.children || 0} Ch`,
         formatMealPlan(rm.meal_plan || reservation.meal_plan),
-        Math.round(unitRate).toLocaleString('en-IN'),
-        Math.round(totalRm).toLocaleString('en-IN'),
+        Math.round(Number(unitRate) || 0).toLocaleString('en-IN'),
+        Math.round(Number(totalRm) || 0).toLocaleString('en-IN'),
       ]);
     });
   } else {
@@ -662,8 +664,8 @@ export function buildReservationConfirmationPdf(options: ReservationPdfOptions):
       catName,
       `${reservation.adults || 2} Ad · ${reservation.children || 0} Ch`,
       formatMealPlan(reservation.meal_plan),
-      Math.round(unitRate).toLocaleString('en-IN'),
-      Math.round(subtotal).toLocaleString('en-IN'),
+      Math.round(Number(unitRate) || 0).toLocaleString('en-IN'),
+      Math.round(Number(subtotal) || 0).toLocaleString('en-IN'),
     ]);
   }
 

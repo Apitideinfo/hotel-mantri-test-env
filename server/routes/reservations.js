@@ -10,7 +10,7 @@
 
 import express from 'express';
 import { supabaseServiceRole } from '../supabaseClient.js';
-import { requireHotelAccess as checkAuth, resolveAuthorizedHotel, forbidRoles } from '../middleware/auth.js';
+import { requireHotelAccess as checkAuth, resolveAuthorizedHotel, forbidRoles, requireRoles, requireSuperAdmin } from '../middleware/auth.js';
 import { pdfRateLimiter } from '../middleware/rateLimiter.js';
 import {
   generateGuestConfirmationToken,
@@ -56,6 +56,7 @@ import {
 import { sendEmail, isValidEmail } from '../services/emailService.js';
 import { sendWhatsAppMessage, buildWhatsAppDirectUrl, normalizeWhatsAppPhone } from '../services/whatsappService.js';
 import { resolveHotelOwnerEmail } from '../services/notificationService.js';
+import { resolveHotelOwnerWhatsApp } from '../services/dailySummaryService.js';
 import { getSourceCategoryFromType } from '../services/sourceClassification.js';
 import { buildTenantCacheKey, del, wrapTenant } from '../services/redisService.js';
 import { invalidateRevenueCache } from '../services/RevenueCalculationService.js';
@@ -905,16 +906,143 @@ router.post('/:id/check-in', checkAuth, async (req, res) => {
 });
 
 /**
- * DELETE /api/reservations/:id
- * Cancels or deletes a reservation.
+ * POST /api/reservations/delete-all
+ * Super Admin ONLY: Permanently deletes all reservations for the authorized hotel.
+ * Requires explicit confirmation phrase and writes an immutable critical audit_logs record.
  */
-router.delete('/:id', checkAuth, async (req, res) => {
+router.post('/delete-all', checkAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const hotelId = req.hotelId || req.auth?.hotelId;
+    const confirmation = String(req.body?.confirmation || '').trim();
+    if (confirmation !== 'DELETE ALL RESERVATIONS') {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_CONFIRMATION',
+        message: 'Explicit confirmation phrase "DELETE ALL RESERVATIONS" is required.',
+      });
+    }
+
+    const { data: list, error: fetchErr } = await supabaseServiceRole
+      .from('reservations')
+      .select('*')
+      .eq('hotel_id', hotelId);
+    if (fetchErr) throw fetchErr;
+
+    const deleted = list || [];
+    const count = deleted.length;
+
+    try {
+      await supabaseServiceRole.from('audit_logs').insert({
+        hotel_id: hotelId,
+        user_id: req.auth?.userId || req.user?.id || null,
+        user_email: req.user?.email || '',
+        role: req.userRole || req.auth?.role || 'super_admin',
+        module: 'reservations',
+        action: 'DELETE_ALL_RESERVATIONS',
+        record_id: String(hotelId || ''),
+        severity: 'critical',
+        reason: String(req.body?.reason || 'Super Admin bulk delete all reservations'),
+        metadata: {
+          count,
+          reservationIds: deleted.slice(0, 100).map((r) => r.id),
+          requestId: req.requestId,
+          ip: req.ip || req.headers?.['x-forwarded-for'] || '',
+        },
+      });
+    } catch (auditErr) {
+      console.warn('[API /reservations/delete-all] Audit log warning:', auditErr?.message || auditErr);
+    }
+
+    if (count > 0) {
+      await supabaseServiceRole
+        .from('room_chart_entries')
+        .update({ reservation_id: null })
+        .eq('hotel_id', hotelId);
+
+      await supabaseServiceRole.from('reservation_alerts').delete().eq('hotel_id', hotelId);
+      await supabaseServiceRole.from('reservation_groups').delete().eq('hotel_id', hotelId);
+
+      const { error: delErr } = await supabaseServiceRole
+        .from('reservations')
+        .delete()
+        .eq('hotel_id', hotelId);
+      if (delErr) throw delErr;
+    }
+
+    invalidateReservationCaches(hotelId).catch(() => {});
+
+    return res.json({ success: true, count, deleted });
+  } catch (err) {
+    console.error('[API /reservations/delete-all] Error:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      code: 'DELETE_ALL_FAILED',
+      message: 'Failed to delete all reservations.',
+    });
+  }
+});
+
+/**
+ * DELETE /api/reservations/:id
+ * Cancels a reservation (Front Office) or hard-deletes it (Super Admin ONLY with confirmation & audit).
+ */
+router.delete('/:id', checkAuth, requireRoles(['hotel_admin', 'manager', 'reception']), async (req, res) => {
   try {
     const hotelId = req.hotelId || req.auth?.hotelId;
     const { id } = req.params;
     const { hardDelete = false } = req.query;
 
-    if (hardDelete === 'true') {
+    if (String(hardDelete).toLowerCase() === 'true') {
+      if (!req.auth?.isSuperAdmin) {
+        return res.status(403).json({
+          success: false,
+          code: 'SUPER_ADMIN_REQUIRED',
+          message: 'Only Super Admin may permanently hard-delete reservations.',
+        });
+      }
+
+      const confirmVal = String(
+        req.body?.confirmation ||
+        req.headers?.['x-confirm-hard-delete'] ||
+        req.query?.confirmation ||
+        ''
+      ).trim();
+
+      if (confirmVal !== 'HARD DELETE RESERVATION') {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_CONFIRMATION',
+          message: 'Explicit confirmation phrase "HARD DELETE RESERVATION" is required for permanent deletion.',
+        });
+      }
+
+      try {
+        await supabaseServiceRole.from('audit_logs').insert({
+          hotel_id: hotelId,
+          user_id: req.auth?.userId || req.user?.id || null,
+          user_email: req.user?.email || '',
+          role: req.userRole || req.auth?.role || 'super_admin',
+          module: 'reservations',
+          action: 'HARD_DELETE_RESERVATION',
+          record_id: String(id),
+          severity: 'critical',
+          reason: String(req.body?.reason || 'Super Admin permanent reservation deletion'),
+          metadata: {
+            reservationId: id,
+            requestId: req.requestId,
+            ip: req.ip || req.headers?.['x-forwarded-for'] || '',
+          },
+        });
+      } catch (auditErr) {
+        console.warn('[API /reservations/:id] Audit log warning:', auditErr?.message || auditErr);
+      }
+
+      await supabaseServiceRole
+        .from('room_chart_entries')
+        .update({ reservation_id: null })
+        .eq('hotel_id', hotelId)
+        .eq('reservation_id', id);
+
       const { error } = await supabaseServiceRole
         .from('reservations')
         .delete()
@@ -1004,9 +1132,21 @@ router.get('/:id/confirmation', checkAuth, async (req, res) => {
     if (targetPhone) {
       const ci = String(reservation.check_in_date || '').slice(0, 10);
       const co = String(reservation.check_out_date || '').slice(0, 10);
-      const d1 = new Date(ci + 'T00:00:00');
-      const d2 = new Date(co + 'T00:00:00');
-      const nights = Math.max(1, Math.round((d2 - d1) / (1000 * 3600 * 24)));
+      const d1 = ci ? new Date(ci + 'T00:00:00') : new Date(NaN);
+      const d2 = co ? new Date(co + 'T00:00:00') : new Date(NaN);
+      const diffNights = Number.isFinite(d1.getTime()) && Number.isFinite(d2.getTime())
+        ? Math.round((d2 - d1) / (1000 * 3600 * 24))
+        : 1;
+      const nights = Number.isFinite(diffNights) ? Math.max(1, diffNights) : 1;
+
+      const safeNum = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      };
+      const safeRate = safeNum(reservation.rate);
+      const safeInvoiceTotal = safeNum(reservation.invoice_total);
+      const safeTotalAmount = safeInvoiceTotal > 0 ? safeInvoiceTotal : safeRate * nights;
+      const safeAdvancePaid = safeNum(reservation.advance_paid);
 
       const waText = buildReservationConfirmationWhatsAppText({
         hotelName: ownerWhatsApp.hotelName || 'Hotel Mantri',
@@ -1020,9 +1160,9 @@ router.get('/:id/confirmation', checkAuth, async (req, res) => {
         nights,
         roomCategory: reservation.rate_plan || reservation.room_category || 'Standard',
         roomNo: reservation.room_no,
-        totalAmount: reservation.invoice_total || reservation.rate || 0,
-        advancePaid: reservation.advance_paid || 0,
-        balanceDue: Math.max(0, (reservation.invoice_total || 0) - (reservation.advance_paid || 0)),
+        totalAmount: safeTotalAmount,
+        advancePaid: safeAdvancePaid,
+        balanceDue: Math.max(0, safeTotalAmount - safeAdvancePaid),
         version: latestDoc?.version || 1,
       });
       whatsappDirectUrl = buildWhatsAppDirectUrl(targetPhone, waText);

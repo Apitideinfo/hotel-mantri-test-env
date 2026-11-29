@@ -63,6 +63,11 @@ export const normalizeWhatsAppPhone = (phone) => {
   const raw = phone.trim();
   let digits = raw.replace(/\D/g, '');
 
+  // Strip repeated leading country code e.g. 91919876543210 -> 919876543210
+  if (digits.startsWith('9191') && digits.length === 14) {
+    digits = digits.slice(2);
+  }
+
   // Strip leading 0
   if (digits.startsWith('0') && digits.length === 11) {
     digits = digits.slice(1);

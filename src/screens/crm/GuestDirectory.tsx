@@ -3,6 +3,7 @@ import { Search, Plus, Phone, Mail, Building2, Star, X, Loader2, AlertCircle, Us
 import type { Guest } from '@/lib/types-crm';
 import { VIP_BADGE_COLORS, LOYALTY_COLORS, GUEST_TAGS } from '@/lib/types-crm';
 import { getGuests, searchGuests, saveGuest, checkDuplicateGuest } from '@/lib/api-crm';
+import { buildWhatsAppLink } from '@/lib/phone';
 import { Guest360 } from './Guest360';
 
 export const GuestDirectory = ({ onBack }: { onBack: () => void }) => {
@@ -136,21 +137,21 @@ export const GuestDirectory = ({ onBack }: { onBack: () => void }) => {
               className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 text-left hover:shadow-md hover:-translate-y-0.5 transition">
               <div className="flex items-start gap-3 mb-2">
                 <div className="w-10 h-10 rounded-full bg-brand-50 flex items-center justify-center text-brand-600 font-bold shrink-0">
-                  {g.name.charAt(0).toUpperCase() || '?'}
+                  {(g.name || '?').charAt(0).toUpperCase() || '?'}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-bold text-brand-navy-800 truncate">{g.name || 'Unknown'}</p>
                   <p className="text-xs text-slate-400 truncate">{g.mobile || g.email || 'No contact'}</p>
                 </div>
                 {g.vip_type && (
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold border ${VIP_BADGE_COLORS[g.vip_type]}`}>
+                  <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold border ${VIP_BADGE_COLORS[g.vip_type] || 'bg-slate-50 text-slate-700 border-slate-200'}`}>
                     {g.vip_type}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-[9px] px-2 py-0.5 rounded-full font-medium ${LOYALTY_COLORS[g.loyalty_level]}`}>
-                  {g.loyalty_level} · {g.loyalty_points} pts
+                <span className={`text-[9px] px-2 py-0.5 rounded-full font-medium ${LOYALTY_COLORS[g.loyalty_level] || 'bg-slate-100 text-slate-700'}`}>
+                  {g.loyalty_level || 'Bronze'} · {g.loyalty_points ?? 0} pts
                 </span>
                 {g.company_name && (
                   <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
@@ -158,7 +159,7 @@ export const GuestDirectory = ({ onBack }: { onBack: () => void }) => {
                   </span>
                 )}
               </div>
-              {g.tags.length > 0 && (
+              {Array.isArray(g.tags) && g.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1 mt-2">
                   {g.tags.slice(0, 3).map((t) => (
                     <span key={t} className="text-[9px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">{t}</span>
@@ -173,8 +174,8 @@ export const GuestDirectory = ({ onBack }: { onBack: () => void }) => {
                     <Phone className="w-3 h-3" /> Call
                   </a>
                 )}
-                {g.mobile && (
-                  <a href={`https://wa.me/91${g.mobile.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+                {buildWhatsAppLink(g.mobile) && (
+                  <a href={buildWhatsAppLink(g.mobile) || undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
                     className="flex-1 flex items-center justify-center gap-1 py-1.5 text-xs font-semibold text-teal-600 bg-teal-50 hover:bg-teal-100 rounded-lg transition">
                     <MessageCircle className="w-3 h-3" /> WhatsApp
                   </a>

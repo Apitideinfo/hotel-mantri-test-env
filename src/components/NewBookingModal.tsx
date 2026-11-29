@@ -40,18 +40,25 @@ interface NewBookingModalProps {
 }
 
 export const NewBookingModal = ({
-  rooms, categories, sources, settings: _settings, defaultDate,
+  rooms, categories, sources, settings, defaultDate,
   preselectRoom, preselectCheckIn, preselectCheckOut,
   saving, onClose, onSave,
 }: NewBookingModalProps) => {
-  // Prevent background page from scrolling while modal is open
+  // Prevent background page from scrolling & handle Escape modal dismissal
   useEffect(() => {
     const originalStyle = window.getComputedStyle(document.body).overflow;
     document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmittingRef.current) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = originalStyle;
     };
-  }, []);
+  }, [onClose]);
 
   const initialRoomNos = useMemo<string[]>(() => {
     if (!preselectRoom || !preselectRoom.trim()) return [];
@@ -121,10 +128,22 @@ export const NewBookingModal = ({
   const [paymentRef, setPaymentRef] = useState('');
   const [discount, setDiscount] = useState<number | ''>('');
   const [mealPlan, setMealPlan] = useState<MealPlan>('EP');
-  const [gstType, setGstType] = useState<GstType>('No Scope');
-  const [gstSlab, setGstSlab] = useState<GstSlab>(0);
-  const [adults, setAdults] = useState<number | ''>('');
-  const [children, setChildren] = useState<number | ''>('');
+  const hasTouchedGstRef = useRef(false);
+  const [allowGstExempt, setAllowGstExempt] = useState(false);
+  const [gstType, setGstType] = useState<GstType>(() =>
+    settings?.gst_registered ? ((settings.gst_mode as GstType) || 'Exclusive') : 'No Scope'
+  );
+  const [gstSlab, setGstSlab] = useState<GstSlab>(() =>
+    settings?.gst_registered ? ((Number(settings.default_gst_slab) > 0 ? settings.default_gst_slab : 12) as GstSlab) : 0
+  );
+  useEffect(() => {
+    if (!hasTouchedGstRef.current && settings?.gst_registered) {
+      setGstType((settings.gst_mode as GstType) || 'Exclusive');
+      setGstSlab((Number(settings.default_gst_slab) > 0 ? settings.default_gst_slab : 12) as GstSlab);
+    }
+  }, [settings]);
+  const [adults, setAdults] = useState<number | ''>(1);
+  const [children, setChildren] = useState<number | ''>(0);
   const [remarks, setRemarks] = useState('');
   const [internalNote, setInternalNote] = useState('');
   const [guestAddress, setGuestAddress] = useState('');
@@ -204,7 +223,13 @@ export const NewBookingModal = ({
   };
 
   const groupedRooms = useMemo(() => {
-    const active = rooms.filter((r) => r.is_active);
+    const blocked = new Set(['out of order', 'maintenance', 'blocked', 'out of service']);
+    const active = rooms.filter((r) => {
+      if (!r.is_active) return false;
+      const st = String(r.room_status || '').toLowerCase();
+      const hk = String(r.housekeeping_status || '').toLowerCase();
+      return !blocked.has(st) && !blocked.has(hk);
+    });
     const sorted = [...active].sort((a, b) => compareRoomNo(a.room_no, b.room_no));
     return groupRoomsByCategory(sorted, categories);
   }, [rooms, categories]);
@@ -217,9 +242,22 @@ export const NewBookingModal = ({
       checkIn,
       checkOut,
     });
-    setError(res.error);
-    setEmailError(res.emailError);
-    return res.valid;
+    if (!res.valid) {
+      setError(res.error);
+      setEmailError(res.emailError);
+      return false;
+    }
+    const maxTariff = Math.max(
+      toNum(rate),
+      ...roomNos.map((no) => toNum(roomRates[(no || '').trim()])),
+    );
+    if (settings?.gst_registered && maxTariff > 1000 && (gstType === 'No Scope' || gstSlab === 0) && !allowGstExempt) {
+      setError('Hotel is GST-registered. Select an applicable GST Scope & Rate or mark GST Exempt before saving.');
+      return false;
+    }
+    setError(null);
+    setEmailError(null);
+    return true;
   };
 
   const buildInputs = (): ReservationInput[] => {
@@ -944,24 +982,45 @@ export const NewBookingModal = ({
                       <label className="block font-bold text-slate-700 mb-1">GST Scope</label>
                       <select
                         value={gstType}
-                        onChange={(e) => setGstType(e.target.value as GstType)}
+                        onChange={(e) => {
+                          hasTouchedGstRef.current = true;
+                          const next = e.target.value as GstType;
+                          setGstType(next);
+                          if (next === 'No Scope') setGstSlab(0);
+                          else if (gstSlab === 0) setGstSlab((Number(settings?.default_gst_slab) > 0 ? settings!.default_gst_slab : 12) as GstSlab);
+                        }}
                         className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-semibold"
                       >
                         {GST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </div>
-                    {gstType !== 'No Scope' && (
+                    {gstType !== 'No Scope' ? (
                       <div>
                         <label className="block font-bold text-slate-700 mb-1">GST Rate</label>
                         <select
                           value={String(gstSlab)}
-                          onChange={(e) => setGstSlab(Number(e.target.value) as GstSlab)}
+                          onChange={(e) => {
+                            hasTouchedGstRef.current = true;
+                            setGstSlab(Number(e.target.value) as GstSlab);
+                          }}
                           className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-semibold"
                         >
                           {GST_SLABS.map((s) => <option key={s} value={String(s)}>{s}%</option>)}
                         </select>
                       </div>
-                    )}
+                    ) : settings?.gst_registered ? (
+                      <div className="flex items-end pb-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowGstExempt}
+                            onChange={(e) => setAllowGstExempt(e.target.checked)}
+                            className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                          />
+                          <span>Explicitly mark GST Exempt (0%)</span>
+                        </label>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

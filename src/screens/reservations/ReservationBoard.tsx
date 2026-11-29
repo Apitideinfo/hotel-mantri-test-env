@@ -8,6 +8,7 @@ import {
   CheckCheck, UserCheck, UserX, CalendarClock, Plane, HelpCircle,
   Download, Printer, MessageCircle, ExternalLink, Trash2, RotateCcw
 } from 'lucide-react';
+import { useAuth } from '@/lib/auth';
 import type { RoomChartEntry, Room, RoomCategory, CompanySource, HotelSettings } from '@/lib/types';
 import type { Reservation, ReservationStatus, ReservationAlert } from '@/lib/types-reservations';
 import {
@@ -86,6 +87,8 @@ export interface GroupedReservation {
 }
 
 export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; initialView?: ViewMode }) => {
+  const { role } = useAuth();
+  const canDeleteAll = role === 'super_admin';
   const [view, setView] = useState<ViewMode>(initialView ?? 'list');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [days, setDays] = useState(7);
@@ -158,6 +161,7 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
   const [showBulkBar, setShowBulkBar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [deleteAllConfirmText, setDeleteAllConfirmText] = useState('');
   const [deletingAll, setDeletingAll] = useState(false);
 
   // Custom action confirmation modal state
@@ -381,8 +385,8 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
 
     for (const r of uniqueReservations) {
       const normalizedName = (r.guest_name || '').trim().toLowerCase();
-      const key = (r.group_id && r.group_id.trim() !== '') 
-        ? r.group_id 
+      const key = (r.group_id && r.group_id.trim() !== '')
+        ? r.group_id
         : (normalizedName ? `${normalizedName}::${r.check_in_date}::${r.check_out_date}` : r.id);
       if (!groupsMap.has(key)) {
         groupsMap.set(key, []);
@@ -461,7 +465,7 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
         totalRevenue: paginatedData.metrics.totalRevenue || 0,
       };
     }
-    
+
     // Fallback if API fails to provide metrics (should not happen now)
     return {
       total: 0,
@@ -777,11 +781,13 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
   };
 
   const handleDeleteAllAction = async () => {
+    if (!canDeleteAll || deleteAllConfirmText.trim() !== 'DELETE ALL RESERVATIONS') return;
     setDeletingAll(true);
     setError(null);
     try {
-      const { count, deleted } = await deleteAllReservations();
+      const { count, deleted } = await deleteAllReservations(deleteAllConfirmText.trim());
       setShowDeleteAllModal(false);
+      setDeleteAllConfirmText('');
       setSelected(new Set());
       setShowBulkBar(false);
       triggerUndoNotice(`All ${count} reservation entries have been deleted.`, deleted);
@@ -925,14 +931,16 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
             </button>
           )}
 
-          <button
-            onClick={() => setShowDeleteAllModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/90 rounded-xl transition active:scale-95 cursor-pointer shadow-2xs whitespace-nowrap"
-            title="Delete all reservation entries"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-            <span>Delete All</span>
-          </button>
+          {canDeleteAll && (
+            <button
+              onClick={() => setShowDeleteAllModal(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/90 rounded-xl transition active:scale-95 cursor-pointer shadow-2xs whitespace-nowrap"
+              title="Delete all reservation entries (Super Admin only)"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+              <span>Delete All</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -1034,9 +1042,8 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
             setView('list');
             setPage(1);
           }}
-          className={`bg-white/95 rounded-2xl border p-4 shadow-card flex flex-col justify-between transition cursor-pointer ${
-            kpiStats.unassigned > 0 ? 'border-amber-300 bg-amber-50/40 hover:bg-amber-50/70 ring-2 ring-amber-200/50' : 'border-slate-200/80'
-          }`}
+          className={`bg-white/95 rounded-2xl border p-4 shadow-card flex flex-col justify-between transition cursor-pointer ${kpiStats.unassigned > 0 ? 'border-amber-300 bg-amber-50/40 hover:bg-amber-50/70 ring-2 ring-amber-200/50' : 'border-slate-200/80'
+            }`}
         >
           <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600" /> Unassigned Rooms
@@ -1072,11 +1079,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
             <button
               key={t.key}
               onClick={() => { setView(t.key); setPage(1); }}
-              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-                view === t.key
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/25'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-              }`}
+              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer ${view === t.key
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/25'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
             >
               {t.icon}
               <span>{t.label}</span>
@@ -1142,11 +1148,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
 
             <button
               onClick={() => setShowFilters(!showFilters)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-2xl border transition cursor-pointer ${
-                showFilters || activeFiltersCount > 0
-                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200 shadow-2xs'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
+              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-2xl border transition cursor-pointer ${showFilters || activeFiltersCount > 0
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200 shadow-2xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>Filters</span>
@@ -1326,15 +1331,17 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
             >
               <Ban className="w-3.5 h-3.5" /> Cancel
             </button>
-            <button
-              type="button"
-              onClick={handleBulkDeleteAction}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-xs disabled:opacity-50 transition cursor-pointer shrink-0"
-              title="Delete selected reservations"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selected.size})
-            </button>
+            {canDeleteAll && (
+              <button
+                type="button"
+                onClick={handleBulkDeleteAction}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-xs disabled:opacity-50 transition cursor-pointer shrink-0"
+                title="Delete selected reservations (Super Admin only)"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selected.size})
+              </button>
+            )}
           </div>
 
           <div className="h-5 w-px bg-slate-700/90 shrink-0" />
@@ -1428,9 +1435,8 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                     return (
                       <tr
                         key={group.bookingKey}
-                        className={`transition hover:bg-slate-50/80 ${
-                          isSelected ? 'bg-indigo-50/40' : ''
-                        }`}
+                        className={`transition hover:bg-slate-50/80 ${isSelected ? 'bg-indigo-50/40' : ''
+                          }`}
                       >
                         {/* Checkbox */}
                         <td className="px-4 py-3 text-center">
@@ -1541,13 +1547,12 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                         {/* Payment Status */}
                         <td className="px-3 py-3 text-center whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              isPaid
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : isPartial
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isPaid
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : isPartial
                                 ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                 : 'bg-rose-50 text-rose-800 border border-rose-200'
-                            }`}
+                              }`}
                           >
                             {isPaid ? 'Paid' : isPartial ? `Due ₹${fmtMoney(group.totalBalance)}` : 'Due Full'}
                           </span>
@@ -1723,13 +1728,12 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                     return (
                       <th
                         key={d}
-                        className={`px-3 py-2.5 text-center font-bold min-w-[100px] border-r border-slate-200/80 ${
-                          isHot
-                            ? 'bg-rose-50 text-rose-700'
-                            : isToday
+                        className={`px-3 py-2.5 text-center font-bold min-w-[100px] border-r border-slate-200/80 ${isHot
+                          ? 'bg-rose-50 text-rose-700'
+                          : isToday
                             ? 'bg-indigo-50 text-indigo-700'
                             : 'text-slate-600'
-                        }`}
+                          }`}
                       >
                         <span className="text-[11px] uppercase block font-semibold">{dt.toLocaleDateString('en-IN', { weekday: 'short' })}</span>
                         <span className={`text-sm font-black block mt-0.5 ${isToday ? 'bg-indigo-600 text-white rounded-full w-6 h-6 leading-6 mx-auto shadow-sm' : ''}`}>
@@ -1760,13 +1764,11 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                           {res ? (
                             <div
                               onClick={(e) => { e.stopPropagation(); toggleSelect(res.id); }}
-                              className={`group relative rounded-xl px-2.5 py-2 text-left cursor-pointer transition select-none shadow-2xs ${
-                                selected.has(res.id) ? 'ring-2 ring-indigo-500' : ''
-                              } ${
-                                res.status === 'checked_in'
+                              className={`group relative rounded-xl px-2.5 py-2 text-left cursor-pointer transition select-none shadow-2xs ${selected.has(res.id) ? 'ring-2 ring-indigo-500' : ''
+                                } ${res.status === 'checked_in'
                                   ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
                                   : 'bg-indigo-50 text-indigo-900 border border-indigo-200 hover:bg-indigo-100'
-                              }`}
+                                }`}
                             >
                               <p className="font-bold text-xs truncate" title={res.guest_name}>
                                 {res.guest_name}
@@ -1814,13 +1816,12 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
               return (
                 <div
                   key={d}
-                  className={`min-h-[90px] rounded-2xl border p-2.5 flex flex-col justify-between transition ${
-                    isHot
-                      ? 'border-rose-300 bg-rose-50/60'
-                      : isToday
+                  className={`min-h-[90px] rounded-2xl border p-2.5 flex flex-col justify-between transition ${isHot
+                    ? 'border-rose-300 bg-rose-50/60'
+                    : isToday
                       ? 'border-indigo-400 bg-indigo-50/50 ring-2 ring-indigo-200'
                       : 'border-slate-200/80 hover:border-slate-300 bg-slate-50/30'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className={`text-xs font-black ${isHot ? 'text-rose-700' : isToday ? 'text-indigo-700' : 'text-slate-700'}`}>
@@ -1832,11 +1833,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                     {dayRes.slice(0, 3).map((r) => (
                       <div
                         key={r.id}
-                        className={`text-[10px] rounded-lg px-2 py-1 truncate font-bold shadow-2xs ${
-                          r.status === 'checked_in'
-                            ? 'bg-emerald-100/90 text-emerald-900 border border-emerald-200'
-                            : 'bg-indigo-100/90 text-indigo-900 border border-indigo-200'
-                        }`}
+                        className={`text-[10px] rounded-lg px-2 py-1 truncate font-bold shadow-2xs ${r.status === 'checked_in'
+                          ? 'bg-emerald-100/90 text-emerald-900 border border-emerald-200'
+                          : 'bg-indigo-100/90 text-indigo-900 border border-indigo-200'
+                          }`}
                         title={`${r.guest_name} · Room ${r.room_no}`}
                       >
                         {r.guest_name}
@@ -1885,11 +1885,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
-                        className={`w-11 h-11 rounded-2xl font-black text-xs flex items-center justify-center border shrink-0 ${
-                          isUnassigned
-                            ? 'bg-amber-100 text-amber-800 border-amber-300'
-                            : 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                        }`}
+                        className={`w-11 h-11 rounded-2xl font-black text-xs flex items-center justify-center border shrink-0 ${isUnassigned
+                          ? 'bg-amber-100 text-amber-800 border-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          }`}
                       >
                         {isUnassigned ? (
                           <span className="text-[10px] uppercase font-black tracking-tight">TBD</span>
@@ -1914,11 +1913,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                     <button
                       onClick={() => handleCheckIn(r)}
                       disabled={busy}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer shrink-0 ${
-                        isUnassigned
-                          ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                      }`}
+                      className={`px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer shrink-0 ${isUnassigned
+                        ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
                     >
                       {isUnassigned ? 'Assign Room' : 'Check-In'}
                     </button>
@@ -1962,11 +1960,10 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
-                        className={`w-11 h-11 rounded-2xl font-black text-xs flex items-center justify-center border shrink-0 ${
-                          isUnassigned
-                            ? 'bg-amber-100 text-amber-800 border-amber-300'
-                            : 'bg-sky-100 text-sky-800 border-sky-200'
-                        }`}
+                        className={`w-11 h-11 rounded-2xl font-black text-xs flex items-center justify-center border shrink-0 ${isUnassigned
+                          ? 'bg-amber-100 text-amber-800 border-amber-300'
+                          : 'bg-sky-100 text-sky-800 border-sky-200'
+                          }`}
                       >
                         {isUnassigned ? (
                           <span className="text-[10px] uppercase font-black tracking-tight">TBD</span>
@@ -2229,14 +2226,28 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
                 <span>Permanent & Irreversible</span>
               </div>
               <p className="text-[11px] text-rose-800 leading-normal">
-                All confirmed, active, and checked-out bookings for this hotel will be completely removed. Please make sure you have backed up any necessary reports before proceeding.
+                All confirmed, active, and checked-out bookings for this hotel will be completely removed. This action is audited under your Super Admin account.
               </p>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Type <span className="font-mono text-rose-700 select-all">DELETE ALL RESERVATIONS</span> to confirm:
+              </label>
+              <input
+                type="text"
+                value={deleteAllConfirmText}
+                onChange={(e) => setDeleteAllConfirmText(e.target.value)}
+                placeholder="DELETE ALL RESERVATIONS"
+                className="w-full px-3 py-2 text-xs font-mono border border-rose-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
+                disabled={deletingAll}
+              />
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setShowDeleteAllModal(false)}
+                onClick={() => { setShowDeleteAllModal(false); setDeleteAllConfirmText(''); }}
                 disabled={deletingAll}
                 className="px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition cursor-pointer disabled:opacity-50"
               >
@@ -2245,7 +2256,7 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
               <button
                 type="button"
                 onClick={handleDeleteAllAction}
-                disabled={deletingAll}
+                disabled={deletingAll || deleteAllConfirmText.trim() !== 'DELETE ALL RESERVATIONS'}
                 className="flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-lg shadow-rose-500/25 transition cursor-pointer disabled:opacity-60 active:scale-95"
               >
                 {deletingAll ? (

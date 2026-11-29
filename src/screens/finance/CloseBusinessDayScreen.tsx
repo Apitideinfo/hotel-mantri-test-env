@@ -149,6 +149,7 @@ export const CloseBusinessDayScreen = ({ onBack }: CloseBusinessDayScreenProps) 
     other_expense: 0,
     maintenance_bill: 0,
     finance_expenses: 0,
+    cash_expenses: 0,
     salary_advance: 0,
     cash_handover_md: 0,
     bank_cash_deposit: 0,
@@ -165,6 +166,9 @@ export const CloseBusinessDayScreen = ({ onBack }: CloseBusinessDayScreenProps) 
   const totalRev = roomRev + fnbRev + otherRev;
 
   const totalExp = toNum(activeReport.housekeeping_supply) + toNum(activeReport.other_expense) + toNum(activeReport.maintenance_bill) + toNum(activeReport.finance_expenses);
+  const physicalCashInflows = toNum(activeReport.pay_cash) + toNum(activeReport.other_income);
+  const physicalCashExpenses = activeReport.cash_expenses !== undefined ? toNum(activeReport.cash_expenses) : totalExp;
+  const nonCashExpenses = Math.max(0, totalExp - physicalCashExpenses);
   const totalAdvances = toNum(activeReport.salary_advance);
   const totalHandover = toNum(activeReport.cash_handover_md);
   const totalBankDeposit = toNum(activeReport.bank_cash_deposit);
@@ -427,11 +431,11 @@ export const CloseBusinessDayScreen = ({ onBack }: CloseBusinessDayScreenProps) 
                     </span>
                     <div>
                       <span className="font-bold text-slate-700">Cash Collections Received</span>
-                      <span className="text-[10px] text-slate-400 block font-normal">Room tariffs & F&B cash bills</span>
+                      <span className="text-[10px] text-slate-400 block font-normal">Room tariffs, cash POS & other cash inflows</span>
                     </div>
                   </div>
                   <span className="font-black text-emerald-600 text-sm tabular-nums">
-                    +₹{fmtMoney(payCash)}
+                    +₹{fmtMoney(physicalCashInflows)}
                   </span>
                 </div>
 
@@ -443,11 +447,13 @@ export const CloseBusinessDayScreen = ({ onBack }: CloseBusinessDayScreenProps) 
                     </span>
                     <div>
                       <span className="font-bold text-slate-700">Direct Cash Expenses</span>
-                      <span className="text-[10px] text-slate-400 block font-normal">Housekeeping, maintenance & petty cash</span>
+                      <span className="text-[10px] text-slate-400 block font-normal">
+                        Physical cash outflows only{nonCashExpenses > 0 ? ` (₹${fmtMoney(nonCashExpenses)} Bank/UPI excluded)` : ''}
+                      </span>
                     </div>
                   </div>
                   <span className="font-black text-rose-600 text-sm tabular-nums">
-                    -₹{fmtMoney(totalExp)}
+                    -₹{fmtMoney(physicalCashExpenses)}
                   </span>
                 </div>
 
@@ -806,8 +812,11 @@ export const CloseBusinessDayScreen = ({ onBack }: CloseBusinessDayScreenProps) 
 };
 
 function buildCashFlowFromReport(r: DerivedReport): CashFlowData {
+  const cashExp = r.cash_expenses !== undefined
+    ? toNum(r.cash_expenses)
+    : toNum(r.housekeeping_supply) + toNum(r.other_expense) + toNum(r.maintenance_bill) + toNum(r.finance_expenses);
   return buildCashFlow(
-    toNum(r.cash_closing) - toNum(r.pay_cash) + toNum(r.housekeeping_supply) + toNum(r.other_expense) + toNum(r.maintenance_bill) + toNum(r.finance_expenses) + toNum(r.salary_advance) + toNum(r.cash_handover_md) + toNum(r.bank_cash_deposit),
+    toNum(r.cash_closing) - toNum(r.pay_cash) - toNum(r.other_income) + cashExp + toNum(r.salary_advance) + toNum(r.cash_handover_md) + toNum(r.bank_cash_deposit),
     r,
   );
 }

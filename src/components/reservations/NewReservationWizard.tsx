@@ -140,12 +140,21 @@ export const NewReservationWizard = ({
   saving, onClose, onSave,
 }: NewReservationWizardProps) => {
 
-  // Prevent background body scroll while modal is active
+  // Prevent background body scroll & handle Escape modal dismissal
   useEffect(() => {
     const orig = window.getComputedStyle(document.body).overflow;
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = orig; };
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmittingRef.current) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = orig;
+    };
+  }, [onClose]);
 
   const isSubmittingRef = useRef(false);
 
@@ -159,8 +168,8 @@ export const NewReservationWizard = ({
   const [allowBackdated, setAllowBackdated] = useState(false);
   const [checkIn, setCheckIn] = useState(preselectCheckIn ?? defaultDate);
   const [checkOut, setCheckOut] = useState(preselectCheckOut ?? addDays(preselectCheckIn ?? defaultDate, 1));
-  const [numRooms, setNumRooms] = useState<number>(0);
-  const [adults, setAdults] = useState<number>(0);
+  const [numRooms, setNumRooms] = useState<number>(1);
+  const [adults, setAdults] = useState<number>(1);
   const [children, setChildren] = useState<number>(0);
 
   const nights = useMemo(() => calcStayNights(checkIn, checkOut), [checkIn, checkOut]);
@@ -174,8 +183,21 @@ export const NewReservationWizard = ({
   const [defaultRate, setDefaultRate] = useState<number | ''>('');
   const [globalMealPlan, setGlobalMealPlan] = useState<MealPlan>('EP');
   const [discount, setDiscount] = useState<number | ''>('');
-  const [gstType, setGstType] = useState<GstType>('No Scope');
-  const [gstSlab, setGstSlab] = useState<GstSlab>(0);
+  const hasTouchedGstRef = useRef(false);
+  const [allowGstExempt, setAllowGstExempt] = useState(false);
+  const [gstType, setGstType] = useState<GstType>(() =>
+    settings?.gst_registered ? ((settings.gst_mode as GstType) || 'Exclusive') : 'No Scope'
+  );
+  const [gstSlab, setGstSlab] = useState<GstSlab>(() =>
+    settings?.gst_registered ? ((Number(settings.default_gst_slab) > 0 ? settings.default_gst_slab : 12) as GstSlab) : 0
+  );
+
+  useEffect(() => {
+    if (!hasTouchedGstRef.current && settings?.gst_registered) {
+      setGstType((settings.gst_mode as GstType) || 'Exclusive');
+      setGstSlab((Number(settings.default_gst_slab) > 0 ? settings.default_gst_slab : 12) as GstSlab);
+    }
+  }, [settings]);
 
   // Booked room numbers during the selected stay dates
   const [bookedRoomNos, setBookedRoomNos] = useState<Set<string>>(new Set());
@@ -193,13 +215,14 @@ export const NewReservationWizard = ({
 
       setCategoryQuantities({ [catId]: 1 });
       setNumRooms(1);
+      setAdults(1);
       setRoomRows([{
         uid: crypto.randomUUID(),
         categoryId: catId,
         categoryName: catName,
         roomNo: cleanNo,
         roomId: r?.id ?? null,
-        adults: 0,
+        adults: 1,
         children: 0,
         mealPlan: 'EP',
         rate: catRate,
@@ -444,7 +467,8 @@ export const NewReservationWizard = ({
         const eligibleRooms = catRooms
           .filter((r) => {
             const st = String(r.room_status || '').toLowerCase();
-            if (nonAssignable.has(st)) return false;
+            const hk = String(r.housekeeping_status || '').toLowerCase();
+            if (nonAssignable.has(st) || nonAssignable.has(hk)) return false;
             const k = (r.room_no || '').trim().toLowerCase();
             if (bookedRoomNos.has(k)) return false;
             return true;
@@ -490,7 +514,7 @@ export const NewReservationWizard = ({
             categoryName: catName,
             roomNo: candidate ? candidate.room_no : 'Unassigned',
             roomId: candidate ? candidate.id : null,
-            adults: Math.max(0, adults),
+            adults: Math.max(1, adults),
             children: Math.max(0, children),
             mealPlan: globalMealPlan,
             rate: candidateTariff,
@@ -757,6 +781,14 @@ export const NewReservationWizard = ({
         setError('Check-out date must be strictly after check-in date.');
         return false;
       }
+      if (numRooms < 1) {
+        setError('Please select at least 1 room.');
+        return false;
+      }
+      if (adults < 1) {
+        setError('Please specify at least 1 adult guest.');
+        return false;
+      }
       return true;
     }
 
@@ -768,6 +800,11 @@ export const NewReservationWizard = ({
       const hasZeroRate = roomRows.some((r) => toNum(r.rate) <= 0);
       if (hasZeroRate) {
         setError('Please enter a valid room rate greater than ₹0 for all selected rooms before proceeding.');
+        return false;
+      }
+      const hasTaxableTariff = roomRows.some((r) => toNum(r.rate) > 1000);
+      if (settings?.gst_registered && hasTaxableTariff && (gstType === 'No Scope' || gstSlab === 0) && !allowGstExempt) {
+        setError('Hotel is GST-registered. Choose a GST Scope & Rate or mark the booking explicitly as GST Exempt before proceeding.');
         return false;
       }
       return true;
@@ -1029,7 +1066,8 @@ export const NewReservationWizard = ({
       return;
     }
     const cleanMob = phone.replace(/\D/g, '');
-    const fullWaPhone = cleanMob.startsWith('91') ? cleanMob : `91${cleanMob}`;
+    const dedupMob = cleanMob.startsWith('9191') && cleanMob.length === 14 ? cleanMob.slice(2) : cleanMob.startsWith('0') && cleanMob.length === 11 ? cleanMob.slice(1) : cleanMob;
+    const fullWaPhone = dedupMob.length === 10 ? `91${dedupMob}` : dedupMob;
     const resId = savedReservationId || (success && (success[0] as any)?.id);
     const bookingCode = resId ? `HM-${resId.slice(0, 8).toUpperCase()}` : 'CONFIRMED';
     const roomSummaryText = roomRows.map((r, i) => `Room ${i + 1}: ${r.categoryName} (${r.roomNo !== 'Unassigned' ? r.roomNo : 'Allocated at Check-in'})`).join('\n• ');
@@ -1467,8 +1505,8 @@ export const NewReservationWizard = ({
                       <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3">
                         <label className="block text-xs font-bold text-slate-700 mb-2">Number of Rooms</label>
                         <div className="flex items-center justify-between">
-                          <button type="button" onClick={() => setNumRooms(Math.max(0, numRooms - 1))}
-                            disabled={numRooms <= 0}
+                          <button type="button" onClick={() => setNumRooms(Math.max(1, numRooms - 1))}
+                            disabled={numRooms <= 1}
                             className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer active:scale-95">
                             <Minus className="w-4 h-4 text-slate-600" />
                           </button>
@@ -1484,8 +1522,8 @@ export const NewReservationWizard = ({
                       <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3">
                         <label className="block text-xs font-bold text-slate-700 mb-2">Adults</label>
                         <div className="flex items-center justify-between">
-                          <button type="button" onClick={() => setAdults(Math.max(0, adults - 1))}
-                            disabled={adults <= 0}
+                          <button type="button" onClick={() => setAdults(Math.max(1, adults - 1))}
+                            disabled={adults <= 1}
                             className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer active:scale-95">
                             <Minus className="w-4 h-4 text-slate-600" />
                           </button>
@@ -1700,6 +1738,46 @@ export const NewReservationWizard = ({
                             {MEAL_PLANS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                           </select>
                         </div>
+
+                        <div className="w-full pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <label className="text-xs font-bold text-slate-700">GST Tax Scope:</label>
+                            <select
+                              value={gstType}
+                              onChange={(e) => {
+                                hasTouchedGstRef.current = true;
+                                const nextType = e.target.value as GstType;
+                                setGstType(nextType);
+                                if (nextType === 'No Scope') setGstSlab(0);
+                                else if (gstSlab === 0) setGstSlab((Number(settings?.default_gst_slab) > 0 ? settings!.default_gst_slab : 12) as GstSlab);
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-lg">
+                              {GST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                            </select>
+                            {gstType !== 'No Scope' && (
+                              <select
+                                value={String(gstSlab)}
+                                onChange={(e) => {
+                                  hasTouchedGstRef.current = true;
+                                  setGstSlab(Number(e.target.value) as GstSlab);
+                                }}
+                                className="px-2.5 py-1.5 text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-lg">
+                                {GST_SLABS.map((s) => <option key={s} value={String(s)}>{s}% GST</option>)}
+                              </select>
+                            )}
+                          </div>
+                          {settings?.gst_registered && (gstType === 'No Scope' || gstSlab === 0) && (
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={allowGstExempt}
+                                onChange={(e) => setAllowGstExempt(e.target.checked)}
+                                className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                              />
+                              <span>Explicitly mark GST Exempt (0%)</span>
+                            </label>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -1761,9 +1839,12 @@ export const NewReservationWizard = ({
                                     )}
                                     {catRooms.filter(r => r.room_no !== row.roomNo).map((r) => {
                                       const isBooked = bookedRoomNos.has((r.room_no || '').trim().toLowerCase());
+                                      const st = String(r.room_status || '').toLowerCase();
+                                      const hk = String(r.housekeeping_status || '').toLowerCase();
+                                      const isOoo = ['out of order', 'maintenance', 'blocked', 'out of service'].includes(st) || ['out of order', 'maintenance', 'blocked', 'out of service'].includes(hk);
                                       return (
-                                        <option key={r.id} value={r.room_no} disabled={isBooked}>
-                                          Room {r.room_no} {isBooked ? '(Occupied)' : '(Available)'}
+                                        <option key={r.id} value={r.room_no} disabled={isBooked || isOoo}>
+                                          Room {r.room_no} {isOoo ? `(${r.housekeeping_status || 'Out Of Order'})` : isBooked ? '(Occupied)' : '(Available)'}
                                         </option>
                                       );
                                     })}

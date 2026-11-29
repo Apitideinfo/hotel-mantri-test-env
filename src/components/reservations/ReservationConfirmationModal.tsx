@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   X, FileText, Download, Eye, Mail, MessageCircle, RefreshCw,
   CheckCircle2, AlertCircle, Clock, Loader2, Send,
@@ -127,7 +127,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
   }, 0);
   const totalBalanceDue = Math.max(0, totalStayAmount - totalAdvancePaid);
 
-  // Email recipient â€” seeded immediately from the reservation's saved guest email
+  // Email recipient — seeded immediately from the reservation's saved guest email
   const [showEmailInput, setShowEmailInput] = useState(false);
   const [customEmail, setCustomEmail] = useState<string>(
     (reservation.guest_email || '').trim()
@@ -147,7 +147,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
       if (res.success) {
         setDocData(res);
         // Priority order for email pre-fill:
-        // 1. Guest contact email from reservation (authoritative â€” what was entered at booking)
+        // 1. Guest contact email from reservation (authoritative — what was entered at booking)
         // 2. Recipient email resolved by the server (may differ for OTA â†’ hotel owner)
         // 3. Owner contact email (OTA fallback)
         const resolvedEmail =
@@ -168,13 +168,13 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
       }
     } catch (err: any) {
       console.warn('Failed to fetch server confirmation status, using fallback:', err?.message);
-      // Keep the value seeded from reservation.guest_email â€” it is still valid
+      // Keep the value seeded from reservation.guest_email — it is still valid
     } finally {
       setLoading(false);
     }
   }, [reservation.id]);
 
-  // Reset email when a different reservation is opened â€” prevents stale data
+  // Reset email when a different reservation is opened — prevents stale data
   useEffect(() => {
     setCustomEmail((reservation.guest_email || '').trim());
     setCustomPhone((reservation.guest_phone || '').trim());
@@ -186,7 +186,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     fetchConfirmationInfo();
   }, [fetchConfirmationInfo]);
 
-  // â”€â”€ Secure Authenticated PDF Fetcher (No credentials in URL query parameters) â”€â”€
+  // ── Secure Authenticated PDF Fetcher (No credentials in URL query parameters) ──
   const fetchPdfBlob = async (version?: number): Promise<string> => {
     let token: string | undefined;
     try {
@@ -223,7 +223,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     return URL.createObjectURL(blob);
   };
 
-  // â”€â”€ Preview PDF â”€â”€
+  // ── Preview PDF ──
   const handlePreviewPdf = async () => {
     try {
       setActing(true);
@@ -236,7 +236,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // â”€â”€ Print PDF â”€â”€
+  // ── Print PDF ──
   const handlePrintPdf = async () => {
     try {
       setActing(true);
@@ -252,7 +252,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // â”€â”€ Download PDF â”€â”€
+  // ── Download PDF ──
   const handleDownloadPdf = async () => {
     try {
       downloadReservationConfirmationPdf({
@@ -284,7 +284,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // â”€â”€ Send / Retry Email â”€â”€
+  // ── Send / Retry Email ──
   const handleSendEmail = async () => {
     setActing(true);
     setActionError(null);
@@ -313,7 +313,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // â”€â”€ Send WhatsApp via WhatsApp â”€â”€
+  // ── Send WhatsApp via WhatsApp ──
   const handleSendWhatsApp = async () => {
     setActing(true);
     setActionError(null);
@@ -342,7 +342,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // â”€â”€ Regenerate Confirmation â”€â”€
+  // ── Regenerate Confirmation ──
   const handleRegenerate = async (newVersion: boolean) => {
     setActing(true);
     setActionError(null);
@@ -543,7 +543,12 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
                 )}
               </div>
               <span className="mt-1 text-[10px] text-slate-400 truncate">
-                {reservation.guest_phone || docData?.ownerContact?.phone ? `+${reservation.guest_phone || docData?.ownerContact?.phone}` : 'No Phone'}
+                {(() => {
+                  const rawPhone = reservation.guest_phone || docData?.ownerContact?.phone || '';
+                  if (!rawPhone) return 'No Phone';
+                  const trimmed = String(rawPhone).trim().replace(/^\++/, '+');
+                  return trimmed.startsWith('+') ? trimmed : `+${trimmed}`;
+                })()}
               </span>
             </div>
           </div>
@@ -588,9 +593,9 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase font-bold">Total / Balance</span>
                 <span className="font-semibold text-brand-700">
-                  â‚¹{Math.round(totalStayAmount).toLocaleString('en-IN')}
+                  ₹{Math.round(Number.isFinite(Number(totalStayAmount)) ? Number(totalStayAmount) : 0).toLocaleString('en-IN')}
                   {totalBalanceDue > 0 && (
-                    <span className="text-xs text-amber-600 font-bold block">Due: â‚¹{Math.round(totalBalanceDue).toLocaleString('en-IN')}</span>
+                    <span className="text-xs text-amber-600 font-bold block">Due: ₹{Math.round(Number.isFinite(Number(totalBalanceDue)) ? Number(totalBalanceDue) : 0).toLocaleString('en-IN')}</span>
                   )}
                 </span>
               </div>
@@ -616,9 +621,9 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
                       </div>
                       <div className="text-right">
                         <span className="font-extrabold text-slate-900 block">
-                          â‚¹{Math.round(r.invoice_total || (r.rate * (r.nights || 1))).toLocaleString('en-IN')}
+                          ₹{Math.round(Number(r.invoice_total || ((Number(r.rate) || 0) * (Number(r.nights) || 1))) || 0).toLocaleString('en-IN')}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-medium">â‚¹{Math.round(r.rate)}/nt</span>
+                        <span className="text-[10px] text-slate-400 font-medium">₹{Math.round(Number(r.rate) || 0)}/nt</span>
                       </div>
                     </div>
                   ))}

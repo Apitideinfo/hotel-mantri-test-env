@@ -7,13 +7,13 @@
   },
   {
     "file": "server/services/metaWhatsAppService.js",
-    "line": 1359,
+    "line": 1364,
     "table": "whatsapp_webhook_events",
     "reason": "Inbound Meta WhatsApp delivery status webhook event captured at gateway level before hotel resolution by phone_number_id"
   },
   {
     "file": "server/services/metaWhatsAppService.js",
-    "line": 1444,
+    "line": 1449,
     "table": "whatsapp_webhook_events",
     "reason": "Inbound Meta WhatsApp message webhook event captured at gateway level before hotel resolution by phone_number_id"
   }

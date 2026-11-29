@@ -29,6 +29,28 @@ const router = express.Router();
 router.use(checkAuth);
 
 /**
+ * Guards against automatically moving an Out Of Order room into Available/Clean/Cleaning states.
+ */
+const assertRoomNotOutOfOrder = async (hotelId, roomNo) => {
+  const { data: room } = await supabaseServiceRole
+    .from('rooms')
+    .select('housekeeping_status, room_status')
+    .eq('hotel_id', hotelId)
+    .eq('room_no', roomNo)
+    .maybeSingle();
+
+  const hk = String(room?.housekeeping_status || '').toLowerCase();
+  const st = String(room?.room_status || '').toLowerCase();
+  if (hk === 'out of order' || st === 'out of order') {
+    return {
+      blocked: true,
+      message: `Room ${roomNo} is marked Out Of Order and cannot transition automatically to available/cleaning status.`,
+    };
+  }
+  return { blocked: false };
+};
+
+/**
  * Helper to compute effective user-facing housekeeping status
  * based on rooms table (Vacant Clean, Vacant Dirty, Inspection, Occupied, Out Of Order, Blocked)
  * and housekeeping_assignments table (pending, in_progress, completed).
@@ -149,6 +171,10 @@ router.post('/start-cleaning', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const updatePayload = {
@@ -234,6 +260,10 @@ router.post('/complete-cleaning', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     // Sets db status to 'Inspection' (allowed by database check constraint)
@@ -296,6 +326,10 @@ router.post('/send-for-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error } = await supabaseServiceRole
@@ -355,6 +389,10 @@ router.post('/approve-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error: roomErr } = await supabaseServiceRole
@@ -416,6 +454,10 @@ router.post('/reject-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error: roomErr } = await supabaseServiceRole

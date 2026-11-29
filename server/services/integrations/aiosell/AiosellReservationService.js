@@ -7,6 +7,7 @@ import {
 } from './HotelMantriReservationService.js';
 import { parseWebhookPayload } from './AiosellPayloadParser.js';
 import { syncInventory, getCleanDateList, logSyncSafely } from '../../channelSyncEngine.js';
+import { enqueueChannelSyncJob } from '../../channelSyncQueueService.js';
 import { withOtaLock } from '../../ReservationIdempotencyService.js';
 import { sendOtaNewReservationEmail, sendOtaNewReservationWhatsApp } from '../../notificationService.js';
 import { generateAndDeliverConfirmation } from '../../reservationDeliveryService.js';
@@ -232,7 +233,7 @@ export const processAiosellReservation = async (arg1, arg2, options = {}) => {
       const sDate = sortedDates[0] || ciStr;
       const eDate = sortedDates[sortedDates.length - 1] || coStr;
 
-      // Recalculate PMS inventory and push to external channel manager synchronously
+      // Recalculate PMS inventory and push to external channel manager synchronously, enqueuing retry on failure
       let syncResult = null;
       try {
         syncResult = await syncInventory({
@@ -243,8 +244,22 @@ export const processAiosellReservation = async (arg1, arg2, options = {}) => {
           skipVerification: false,
           triggeredBy: 'ota_cancel'
         });
+        if (syncResult && syncResult.success === false) {
+          await enqueueChannelSyncJob({
+            hotelId,
+            jobType: 'INVENTORY_SYNC',
+            payload: { startDate: sDate, endDate: eDate, roomCategoryIds: roomCategoryId ? [roomCategoryId] : null, triggeredBy: 'ota_cancel' },
+          });
+        }
       } catch (syncErr) {
         console.warn(`[AiosellReservationService] Upstream sync warning on cancel for ${idempotencyKey}:`, syncErr.message);
+        try {
+          await enqueueChannelSyncJob({
+            hotelId,
+            jobType: 'INVENTORY_SYNC',
+            payload: { startDate: sDate, endDate: eDate, roomCategoryIds: roomCategoryId ? [roomCategoryId] : null, triggeredBy: 'ota_cancel' },
+          });
+        } catch { /* non-fatal queue enqueue fallback */ }
         syncResult = { success: false, verified: false, status: 'RETRY_PENDING', error: syncErr.message };
       }
 
@@ -421,8 +436,22 @@ export const processAiosellReservation = async (arg1, arg2, options = {}) => {
         skipVerification: false,
         triggeredBy: `ota_${payload.action || 'book'}`
       });
+      if (syncResult && syncResult.success === false) {
+        await enqueueChannelSyncJob({
+          hotelId,
+          jobType: 'INVENTORY_SYNC',
+          payload: { startDate: sDate, endDate: eDate, roomCategoryIds: roomCategoryId ? [roomCategoryId] : null, triggeredBy: `ota_${payload.action || 'book'}` },
+        });
+      }
     } catch (syncErr) {
       console.warn(`[AiosellReservationService] Upstream inventory sync warning for ${idempotencyKey}:`, syncErr.message);
+      try {
+        await enqueueChannelSyncJob({
+          hotelId,
+          jobType: 'INVENTORY_SYNC',
+          payload: { startDate: sDate, endDate: eDate, roomCategoryIds: roomCategoryId ? [roomCategoryId] : null, triggeredBy: `ota_${payload.action || 'book'}` },
+        });
+      } catch { /* non-fatal queue enqueue fallback */ }
       syncResult = { success: false, verified: false, status: 'RETRY_PENDING', error: syncErr.message };
     }
 

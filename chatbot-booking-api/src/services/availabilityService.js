@@ -145,7 +145,7 @@ export const checkLiveAvailability = async ({
   // 2. Fetch all physical rooms for the hotel
   const { data: allRooms } = await supabase
     .from('rooms')
-    .select('id, room_no, category_id, is_active, room_status')
+    .select('id, room_no, category_id, is_active, room_status, housekeeping_status')
     .eq('hotel_id', hotelId)
     .eq('is_active', true);
 
@@ -203,14 +203,34 @@ export const checkLiveAvailability = async ({
     }
   }
 
+  // 5b. Check channel stop-sell restrictions overlapping [checkIn, checkOut)
+  const stopSellCategories = new Set();
+  try {
+    const { data: restrRows } = await supabase
+      .from('channel_inventory_restrictions')
+      .select('room_category_id, stop_sell')
+      .eq('hotel_id', hotelId)
+      .gte('date', checkIn)
+      .lt('date', checkOut)
+      .eq('stop_sell', true);
+    for (const r of restrRows || []) {
+      if (r.room_category_id && r.stop_sell) stopSellCategories.add(r.room_category_id);
+    }
+  } catch {
+    // Non-fatal if restrictions table unavailable
+  }
+
   // Calculate day-by-day availability for each category
   const results = [];
+  const nonSellableStatuses = new Set(['maintenance', 'blocked', 'out of order', 'out of service']);
 
   for (const cat of categories) {
     // Total valid operational rooms in category
     const catPhysicalRooms = (allRooms || []).filter((r) => {
       if (r.category_id !== cat.id) return false;
-      if (r.room_status === 'Maintenance') return false;
+      const st = String(r.room_status || '').toLowerCase();
+      const hk = String(r.housekeeping_status || '').toLowerCase();
+      if (nonSellableStatuses.has(st) || nonSellableStatuses.has(hk)) return false;
       return true;
     });
 
@@ -228,7 +248,8 @@ export const checkLiveAvailability = async ({
       .filter((h) => h.category_id === cat.id)
       .reduce((sum, h) => sum + (h.rooms_count || 1), 0);
 
-    const availableRoomsCount = Math.max(0, freePhysicalRooms.length - heldUnits);
+    const isStopSell = stopSellCategories.has(cat.id);
+    const availableRoomsCount = isStopSell ? 0 : Math.max(0, freePhysicalRooms.length - heldUnits);
     const isBookable = availableRoomsCount >= requestedRooms;
 
     results.push({

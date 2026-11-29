@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import type { HotelSettings, DerivedReport } from '@/lib/types';
 import { getSettings, getDerivedReport, getDerivedReportsForMonth, getDerivedReportsForYear } from '@/lib/api';
-import { aggregateDerived, toNum, fmtMoney, fmtInt, calcArr, calcOcc, calcTotalRevenue, calcTotalExpenses } from '@/lib/calc';
+import { aggregateDerived, toNum, fmtMoney, fmtInt, calcArr, calcOcc, calcTotalRevenue, calcTotalExpenses, getTodayLocal, ytdDays } from '@/lib/calc';
 import { generateInsights, type Insight } from '@/lib/insights';
 import { LineChart, AreaChart, BarChart, DonutChart, GroupedBarChart } from '@/components/charts';
 import { brand } from '@/lib/theme';
@@ -41,7 +41,7 @@ export const OwnerDashboard = ({ onBack, onNavigate }: OwnerDashboardProps) => {
   const [error, setError] = useState<string | null>(null);
   const [insights, setInsights] = useState<Insight[]>([]);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getTodayLocal();
 
   useEffect(() => {
     (async () => {
@@ -50,12 +50,13 @@ export const OwnerDashboard = ({ onBack, onNavigate }: OwnerDashboardProps) => {
         setError(null);
         const s = await getSettings();
         setSettings(s);
+        const [yr, mo] = todayStr.split('-').map(Number);
         const [t, y, week, month, ytd] = await Promise.all([
           getDerivedReport(todayStr, s.total_rooms, s.opening_cash_balance),
           getDerivedReport(prevDate(todayStr), s.total_rooms, s.opening_cash_balance),
           loadLast7Days(s.total_rooms, s.opening_cash_balance),
-          getDerivedReportsForMonth(new Date().getFullYear(), new Date().getMonth() + 1, s.total_rooms, s.opening_cash_balance),
-          getDerivedReportsForYear(new Date().getFullYear(), s.total_rooms, s.opening_cash_balance),
+          getDerivedReportsForMonth(yr, mo, s.total_rooms, s.opening_cash_balance),
+          getDerivedReportsForYear(yr, s.total_rooms, s.opening_cash_balance),
         ]);
         setToday(t);
         setYesterday(y);
@@ -83,8 +84,14 @@ export const OwnerDashboard = ({ onBack, onNavigate }: OwnerDashboardProps) => {
   const bankCol = toNum(today?.pay_bank) + toNum(today?.pay_upi) + toNum(today?.pay_card);
   const pending = toNum(today?.pay_balance);
 
-  const mtdAgg = useMemo(() => aggregateDerived(monthReports, totalRooms, new Date().getDate()), [monthReports, totalRooms]);
-  const ytdAgg = useMemo(() => aggregateDerived(ytdReports, totalRooms, 365), [ytdReports, totalRooms]);
+  const mtdAgg = useMemo(
+    () => aggregateDerived(monthReports.filter((r) => r.report_date <= todayStr), totalRooms, parseInt(todayStr.slice(8, 10), 10) || 1),
+    [monthReports, totalRooms, todayStr],
+  );
+  const ytdAgg = useMemo(
+    () => aggregateDerived(ytdReports.filter((r) => r.report_date <= todayStr), totalRooms, ytdDays(new Date(todayStr + 'T00:00:00'))),
+    [ytdReports, totalRooms, todayStr],
+  );
 
   // Chart data
   const revenueTrend = useMemo(() => {

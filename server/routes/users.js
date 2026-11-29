@@ -81,9 +81,10 @@ router.get('/', async (req, res) => {
 
     // 3. Map user profiles
     const users = (admins || []).map((admin) => {
-      const matchingHk = Array.from(hkMap.values()).find((h) => admin.email?.includes(h.name?.toLowerCase()));
+      const adminEmail = (admin.email || '').toLowerCase();
+      const matchingHk = Array.from(hkMap.values()).find((h) => h?.name && adminEmail.includes(h.name.toLowerCase().trim()));
 
-      let username = admin.email;
+      let username = admin.email || 'Staff';
       if (admin.email && admin.email.includes('@')) {
         username = admin.email.split('@')[0];
       }
@@ -115,30 +116,33 @@ router.get('/', async (req, res) => {
     });
 
     // Also include any housekeeping_staff members who may not have a login account yet
-    const existingMobiles = new Set(users.map((u) => u.mobile.replace(/\D/g, '')).filter(Boolean));
+    const existingMobiles = new Set(users.map((u) => String(u.mobile || '').replace(/\D/g, '')).filter(Boolean));
     const hkOnly = (hkStaff || []).filter((h) => {
-      const cleanPhone = (h.phone || '').replace(/\D/g, '');
+      const cleanPhone = String(h?.phone || '').replace(/\D/g, '');
       return cleanPhone && !existingMobiles.has(cleanPhone);
-    }).map((h) => ({
-      id: h.id,
-      userId: null,
-      hotelId,
-      email: '',
-      username: h.name.toLowerCase().replace(/\s+/g, '_'),
-      role: 'Housekeeping',
-      systemRole: 'housekeeping',
-      status: h.is_active ? 'Active' : 'Inactive',
-      name: h.name,
-      mobile: h.phone,
-      shift: 'General',
-      assignedFloor: '',
-      permissions: {
-        canLaundry: false,
-        canMaintenance: true,
-        canApproveInspection: h.role === 'supervisor',
-      },
-      createdAt: h.created_at,
-    }));
+    }).map((h) => {
+      const safeHkName = typeof h?.name === 'string' && h.name.trim() ? h.name.trim() : 'Staff';
+      return {
+        id: h.id,
+        userId: null,
+        hotelId,
+        email: '',
+        username: safeHkName.toLowerCase().replace(/\s+/g, '_'),
+        role: 'Housekeeping',
+        systemRole: 'housekeeping',
+        status: h.is_active ? 'Active' : 'Inactive',
+        name: safeHkName,
+        mobile: h.phone || '',
+        shift: 'General',
+        assignedFloor: '',
+        permissions: {
+          canLaundry: false,
+          canMaintenance: true,
+          canApproveInspection: h.role === 'supervisor',
+        },
+        createdAt: h.created_at,
+      };
+    });
 
     return res.json({
       success: true,

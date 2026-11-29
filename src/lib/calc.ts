@@ -19,11 +19,15 @@ export const fmtInt = (n: number): string => {
 };
 
 export const getTodayLocal = (): string => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  } catch {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
 };
 
 export const addDays = (dateStr: string, n: number): string => {
@@ -216,11 +220,11 @@ export const aggregatePeriod = (reports: DailyReport[], totalRooms: number, peri
 export const daysInMonth = (year: number, month: number): number =>
   new Date(year, month, 0).getDate();
 
-// YTD days = Jan 1 through selected date inclusive
+// YTD days = Jan 1 through selected date inclusive (UTC calendar math avoids DST off-by-one)
 export const ytdDays = (date: Date): number => {
-  const start = new Date(date.getFullYear(), 0, 1);
-  const ms = date.getTime() - start.getTime();
-  return Math.floor(ms / 86400000) + 1;
+  const utcDay = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const utcStart = Date.UTC(date.getFullYear(), 0, 1);
+  return Math.max(1, Math.floor((utcDay - utcStart) / 86400000) + 1);
 };
 
 // ---- GST helpers ----
@@ -544,10 +548,14 @@ export const buildDerivedReport = (
     .map(([category, amount]) => ({ category, amount }))
     .sort((a, b) => b.amount - a.amount);
 
-  // Aggregate other revenue entries (from daily_revenue_entries table)
+  // Aggregate other revenue entries (from daily_revenue_entries & POS collections)
   const revenueCatMap = new Map<string, number>();
   let otherRevenueTotal = 0;
   let otherCashRevenueTotal = 0;
+  let otherUpiRevenueTotal = 0;
+  let otherCardRevenueTotal = 0;
+  let otherBankRevenueTotal = 0;
+  let posRevenueTotal = 0;
   for (const re of otherRevenueEntries ?? []) {
     const cat = re.category ?? 'Other Income';
     if (cat === 'Kitchen' && toNum(other.kitchen) > 0) continue;
@@ -556,10 +564,19 @@ export const buildDerivedReport = (
     const amt = toNum(re.amount);
     otherRevenueTotal += amt;
     revenueCatMap.set(cat, (revenueCatMap.get(cat) ?? 0) + amt);
+    if (cat.toLowerCase().includes('pos') || cat.toLowerCase().includes('restaurant')) {
+      posRevenueTotal += amt;
+    }
 
-    const isCash = !re.payment_mode || re.payment_mode.toLowerCase() === 'cash';
-    if (isCash) {
+    const mode = String(re.payment_mode || 'cash').trim().toLowerCase();
+    if (mode === 'cash') {
       otherCashRevenueTotal += amt;
+    } else if (mode === 'upi') {
+      otherUpiRevenueTotal += amt;
+    } else if (mode === 'card') {
+      otherCardRevenueTotal += amt;
+    } else {
+      otherBankRevenueTotal += amt;
     }
   }
   const otherRevenueByCategory = Array.from(revenueCatMap.entries())
@@ -570,8 +587,9 @@ export const buildDerivedReport = (
   const cashExpenses = otherCashExpenses + financeCashExpensesTotal;
   const totalExpenses = otherCashExpenses + financeExpensesTotal;
 
+  const totalCashInflow = agg.payCash + otherCashRevenueTotal;
   const cashClosing =
-    prevClosing + agg.payCash + toNum(other.other_income) + otherCashRevenueTotal - cashExpenses
+    prevClosing + totalCashInflow + toNum(other.other_income) - cashExpenses
     - toNum(other.salary_advance)
     - toNum(other.cash_handover_md) - toNum(other.bank_cash_deposit);
 
@@ -606,8 +624,8 @@ export const buildDerivedReport = (
     other_income: toNum(other.other_income),
     housekeeping_supply: toNum(other.housekeeping_supply),
     other_expense: toNum(other.other_expense),
-    cash: agg.cash,
-    bank: agg.bank,
+    cash: agg.cash + otherCashRevenueTotal,
+    bank: agg.bank + otherBankRevenueTotal,
     salary_advance: toNum(other.salary_advance),
     maintenance_bill: toNum(other.maintenance_bill),
     cash_handover_md: toNum(other.cash_handover_md),
@@ -626,16 +644,18 @@ export const buildDerivedReport = (
     room_revenue: roomRevenueCat,
     fb_revenue: fbRevenueCat,
     misc_revenue: miscRevenueCat,
-    pay_cash: agg.payCash,
-    pay_upi: agg.payUpi,
-    pay_card: agg.payCard,
-    pay_bank: agg.payBank,
+    pay_cash: totalCashInflow,
+    pay_upi: agg.payUpi + otherUpiRevenueTotal,
+    pay_card: agg.payCard + otherCardRevenueTotal,
+    pay_bank: agg.payBank + otherBankRevenueTotal,
     pay_advance: agg.payAdvance,
     pay_balance: agg.payBalance,
     finance_expenses: financeExpensesTotal,
     finance_expense_by_category: financeExpenseByCategory,
     cash_expenses: cashExpenses,
     other_revenue_entries: otherRevenueTotal,
+    other_cash_revenue_entries: otherCashRevenueTotal,
+    pos_revenue: posRevenueTotal,
     other_revenue_by_category: otherRevenueByCategory,
     day_status: 'open' as const,
     report_version: 0,
@@ -750,7 +770,9 @@ export const buildCashFlow = (
   openingCash: number,
   daily: DerivedReport,
 ): CashFlowData => {
-  const cashCollection = toNum(daily.pay_cash) + toNum(daily.other_income) + toNum(daily.other_revenue_entries);
+  // pay_cash already includes room cash + cash POS/other cash revenue when produced by buildDerivedReport
+  const cashCollection = toNum(daily.pay_cash) + toNum(daily.other_income)
+    + (daily.other_cash_revenue_entries !== undefined ? 0 : 0);
   const cashExpenses = daily.cash_expenses !== undefined
     ? toNum(daily.cash_expenses)
     : toNum(daily.housekeeping_supply) + toNum(daily.other_expense) + toNum(daily.maintenance_bill) + toNum(daily.finance_expenses);
@@ -778,7 +800,7 @@ export const derivedToDaily = (d: DerivedReport, id: string = '', hotelId?: stri
 });
 
 // Aggregate a set of derived reports for MTD/YTD.
-export const aggregateDerived = (reports: DerivedReport[], totalRooms: number, periodDays: number) => {
+export const aggregateDerived = (reports: DerivedReport[], totalRooms: number, periodDays: number, outOfOrderRoomNights = 0) => {
   let roomsSold = 0;
   let complimentary = 0;
   let roomRevenue = 0;
@@ -819,9 +841,10 @@ export const aggregateDerived = (reports: DerivedReport[], totalRooms: number, p
     }
   }
   const totalRevenue = roomRevenue + fbRevenue + miscRevenue + otherRevenueEntries;
+  const availableRoomNights = Math.max(0, totalRooms * periodDays - Math.max(0, outOfOrderRoomNights));
   const arr = roomsSold > 0 ? roomRevenue / roomsSold : 0;
-  const occ = totalRooms > 0 && periodDays > 0 ? (roomsSold / (totalRooms * periodDays)) * 100 : 0;
-  const revpar = totalRooms > 0 && periodDays > 0 ? roomRevenue / (totalRooms * periodDays) : 0;
+  const occ = availableRoomNights > 0 ? (roomsSold / availableRoomNights) * 100 : 0;
+  const revpar = availableRoomNights > 0 ? roomRevenue / availableRoomNights : 0;
   const totalExpenses = reports.reduce((s, r) => s + calcTotalExpenses(r), 0);
   const financeExpenseByCategory = Array.from(financeCatMap.entries())
     .map(([category, amount]) => ({ category, amount }))
