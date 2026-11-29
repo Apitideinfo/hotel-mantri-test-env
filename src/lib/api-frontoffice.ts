@@ -883,8 +883,23 @@ export const updateRoomHousekeeping = async (
   roomNo: string,
   status: HousekeepingStatus,
   note?: string,
+  allowOutOfOrderOverride = false,
 ): Promise<void> => {
   const hotelId = getCurrentHotelId();
+  if (!allowOutOfOrderOverride && status !== 'Out Of Order') {
+    const { data: existing } = await supabase
+      .from('rooms')
+      .select('housekeeping_status, room_status')
+      .eq('hotel_id', hotelId)
+      .eq('room_no', roomNo)
+      .maybeSingle();
+    const curHk = String((existing as any)?.housekeeping_status || '').toLowerCase();
+    const curSt = String((existing as any)?.room_status || '').toLowerCase();
+    if (curHk === 'out of order' || curSt === 'out of order') {
+      // Out-of-order rooms must never become available automatically
+      return;
+    }
+  }
   const roomStatus = status === 'Occupied' ? 'Occupied' : (status.startsWith('Vacant') ? 'Vacant' : status);
   const { error } = await supabase
     .from('rooms')

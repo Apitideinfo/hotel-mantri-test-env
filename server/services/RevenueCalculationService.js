@@ -135,8 +135,13 @@ export const calculateDayWiseRevenue = async ({
     toDate = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
     mode = 'month';
   } else {
-    // Default to today
-    const today = new Date().toISOString().slice(0, 10);
+    // Default to today in IST (+05:30)
+    let today;
+    try {
+      today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    } catch {
+      today = new Date().toISOString().slice(0, 10);
+    }
     fromDate = today;
     toDate = today;
     mode = 'date';
@@ -179,6 +184,7 @@ export const calculateDayWiseRevenue = async ({
     { data: dayCloseRecords, error: closeErr },
     { data: timelineEvents, error: timelineErr },
     { data: maintenanceBlocks, error: blockErr },
+    { data: posPayments },
   ] = await Promise.all([
     supabase
       .from('reservations')
@@ -227,6 +233,14 @@ export const calculateDayWiseRevenue = async ({
         .select('room_no, block_type, start_date, end_date')
         .eq('hotel_id', hotelId)
     ).then((r) => r).catch(() => ({ data: [] })),
+    Promise.resolve(
+      supabase
+        .from('pos_payments')
+        .select('payment_mode, amount, created_at, pos_bills(status)')
+        .eq('hotel_id', hotelId)
+        .gte('created_at', `${fromDate}T00:00:00+05:30`)
+        .lte('created_at', `${toDate}T23:59:59.999+05:30`)
+    ).then((r) => (r.error ? { data: [] } : r)).catch(() => ({ data: [] })),
   ]);
 
   if (resvErr) throw resvErr;
@@ -316,6 +330,31 @@ export const calculateDayWiseRevenue = async ({
     const existing = revEntriesByDate.get(dStr) || [];
     existing.push(re);
     revEntriesByDate.set(dStr, existing);
+  }
+
+  // Group non-room-post non-void POS collections by IST date
+  const posByDate = new Map();
+  for (const p of posPayments || []) {
+    if (!p || p.payment_mode === 'post_to_room') continue;
+    const billSt = Array.isArray(p.pos_bills) ? p.pos_bills[0]?.status : p.pos_bills?.status;
+    if (String(billSt || '').toLowerCase() === 'void') continue;
+    let ds = '';
+    try {
+      ds = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(p.created_at));
+    } catch {
+      ds = String(p.created_at || '').slice(0, 10);
+    }
+    if (!ds || ds < fromDate || ds > toDate) continue;
+    const amt = Number(p.amount) || 0;
+    if (amt <= 0) continue;
+    const cur = posByDate.get(ds) || { total: 0, cash: 0, bank: 0, upi: 0, card: 0 };
+    cur.total += amt;
+    const m = String(p.payment_mode || 'cash').trim().toLowerCase();
+    if (m === 'cash') cur.cash += amt;
+    else if (m === 'upi') cur.upi += amt;
+    else if (m === 'card') cur.card += amt;
+    else cur.bank += amt;
+    posByDate.set(ds, cur);
   }
 
   // 7. Closed business dates set
@@ -491,6 +530,9 @@ export const calculateDayWiseRevenue = async ({
       }
     }
 
+    const dayPos = posByDate.get(dStr) || { total: 0, cash: 0, bank: 0, upi: 0, card: 0 };
+    dayFbRevenue += dayPos.total;
+
     const dayTotalEarned = dayRoomRevenue + dayFbRevenue + dayOtherIncome;
 
     // Out of order rooms for this day
@@ -527,8 +569,8 @@ export const calculateDayWiseRevenue = async ({
     }
     const stayTotalCollections = Math.round((stayCash + stayBank + stayUpi + stayCard) * 100) / 100;
 
-    // Use stay collections if non-zero, otherwise fall back to cash-drawer collections
-    const effectiveCollections = stayTotalCollections > 0
+    // Use stay collections if non-zero, otherwise fall back to cash-drawer collections, plus direct POS collections
+    const baseCollections = stayTotalCollections > 0
       ? {
           total: stayTotalCollections,
           cash: Math.round(stayCash * 100) / 100,
@@ -543,6 +585,13 @@ export const calculateDayWiseRevenue = async ({
           upi: Math.round(col.payUpi * 100) / 100,
           card: Math.round(col.payCard * 100) / 100,
         };
+    const effectiveCollections = {
+      cash: Math.round((baseCollections.cash + dayPos.cash) * 100) / 100,
+      bank: Math.round((baseCollections.bank + dayPos.bank) * 100) / 100,
+      upi: Math.round((baseCollections.upi + dayPos.upi) * 100) / 100,
+      card: Math.round((baseCollections.card + dayPos.card) * 100) / 100,
+      total: Math.round((baseCollections.total + dayPos.total) * 100) / 100,
+    };
 
     dailyBreakdown.push({
       date: dStr,

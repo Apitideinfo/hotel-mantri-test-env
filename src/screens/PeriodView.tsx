@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { HotelSettings, DerivedReport } from '@/lib/types';
 import { getSettings, getDerivedReportsForMonth, getDerivedReportsForYear } from '@/lib/api';
-import { aggregateDerived, daysInMonth, ytdDays, fmtMoney, fmtInt, toNum } from '@/lib/calc';
+import { aggregateDerived, daysInMonth, ytdDays, fmtMoney, fmtInt, toNum, getTodayLocal } from '@/lib/calc';
 import { StatRow, SectionCard } from '@/components/FormFields';
 
 interface PeriodViewProps {
@@ -43,8 +43,13 @@ export const PeriodView = ({ mode, date, onBack }: PeriodViewProps) => {
   }, [date, mode, year, month]);
 
   const totalRooms = settings?.total_rooms ?? 22;
-  const periodDays = mode === 'mtd' ? daysInMonth(year, month) : ytdDays(d);
-  const agg = aggregateDerived(reports, totalRooms, periodDays);
+  const todayIst = getTodayLocal();
+  const isCurrentPeriodMonth = date.slice(0, 7) === todayIst.slice(0, 7);
+  const periodDays = mode === 'mtd'
+    ? (isCurrentPeriodMonth ? Math.max(1, parseInt(date.slice(8, 10), 10) || 1) : daysInMonth(year, month))
+    : ytdDays(d);
+  const filteredReports = reports.filter((r) => r.report_date <= date);
+  const agg = aggregateDerived(filteredReports, totalRooms, periodDays);
 
   const title = mode === 'mtd'
     ? `MTD — ${d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}`

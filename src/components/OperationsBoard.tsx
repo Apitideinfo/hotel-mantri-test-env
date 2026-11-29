@@ -31,7 +31,7 @@ import {
   updateReservationStatus, checkRoomAvailability, extendReservation,
   extractUnassignedReason,
 } from '@/lib/api-reservations';
-import { extendStay, shiftRoom } from '@/lib/api-frontoffice';
+import { extendStay, shiftRoom, updateRoomHousekeeping } from '@/lib/api-frontoffice';
 import { getVipGuests } from '@/lib/api-crm';
 import type { Guest } from '@/lib/types-crm';
 import { addDays, calcStayNights, fmtMoney, fmtInt, toNum, getTodayLocal, isStayOverlapping, calcGstFull } from '@/lib/calc';
@@ -103,6 +103,17 @@ const HK_DOT_COLORS: Record<string, string> = {
   'Blocked': 'bg-slate-500',
 };
 
+const formatFloorBadge = (floor?: string | null): string => {
+  const clean = String(floor || '').trim();
+  if (!clean) return '';
+  if (/^g(round)?(\s*floor)?$/i.test(clean) || /^gf$/i.test(clean)) return 'GF';
+  const match = clean.match(/(\d+)/);
+  if (/floor/i.test(clean) && match) return `F${match[1]}`;
+  if (/^f\d+$/i.test(clean)) return clean.toUpperCase();
+  if (/^\d+$/.test(clean)) return `F${clean}`;
+  return clean;
+};
+
 const HkDot = ({ status }: { status: string }) => (
   <span
     className={`w-2 h-2 rounded-full shrink-0 ${HK_DOT_COLORS[status] ?? 'bg-slate-300'}`}
@@ -133,6 +144,7 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
   } | null>(null);
   const [adjustSaving, setAdjustSaving] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('week');
@@ -226,16 +238,30 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
   );
 
   const load = useCallback(async (overrideCenterDate?: string) => {
-    if (!hotelId || hotelStatus !== 'HOTEL_CONTEXT_READY') return;
+    if (!hotelId || hotelStatus !== 'HOTEL_CONTEXT_READY') {
+      if (hotelStatus !== 'HOTEL_CONTEXT_LOADING') {
+        setLoading(false);
+      }
+      return;
+    }
     try {
-      setLoading(true);
+      // Only show full-board blocking skeleton on very first load; switching Day/Week refreshes seamlessly in background
+      if (!hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
       setError(null);
-      const [s, srcs, cats, rms, hs] = await Promise.all([
-        getSettings().catch(() => null),
-        getCompanySources().catch(() => []),
-        getRoomCategories().catch(() => []),
-        getRooms().catch(() => []),
-        getHotSeasons().catch(() => []),
+      const timeoutGuard = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Operations board sync timed out. Please retry.')), 15000),
+      );
+      const [s, srcs, cats, rms, hs] = await Promise.race([
+        Promise.all([
+          getSettings().catch(() => null),
+          getCompanySources().catch(() => []),
+          getRoomCategories().catch(() => []),
+          getRooms().catch(() => []),
+          getHotSeasons().catch(() => []),
+        ]),
+        timeoutGuard,
       ]);
       setSettings(s);
       setSources(srcs);
@@ -302,6 +328,7 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
       console.error('[OperationsBoard] Failed to load board data:', e);
       setError(e instanceof Error ? e.message : 'Failed to load board data');
     } finally {
+      hasLoadedOnceRef.current = true;
       setLoading(false);
     }
   }, [timelineDates, centerDate, hotelId, hotelStatus]);
@@ -1152,6 +1179,12 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
       }
 
       const roomData = activeRooms.find((r) => r.room_no.trim().toLowerCase() === targetRoomNo.trim().toLowerCase());
+      const targetHk = String(roomData?.housekeeping_status || '').toLowerCase();
+      const targetRmStatus = String(roomData?.room_status || '').toLowerCase();
+      const blockedStatuses = new Set(['out of order', 'maintenance', 'blocked', 'out of service']);
+      if (isPhysical && (blockedStatuses.has(targetHk) || blockedStatuses.has(targetRmStatus))) {
+        throw new Error(`Room ${targetRoomNo} is marked "${roomData?.housekeeping_status || roomData?.room_status}" and cannot be assigned.`);
+      }
 
       if (booking.type === 'reservation') {
         const currentRes = (booking.rawReservation || booking.raw) as Reservation;
@@ -1172,6 +1205,11 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
           invoice_total: invoiceTotal,
           remarks: reason ? `${currentRes.remarks ? currentRes.remarks + ' | ' : ''}Moved: ${reason}` : currentRes.remarks,
         }, booking.id);
+
+        if (currentRes.status === 'checked_in' && currentRes.room_no && currentRes.room_no.trim().toLowerCase() !== targetRoomNo.trim().toLowerCase()) {
+          await updateRoomHousekeeping(currentRes.room_no, 'Vacant Dirty');
+          await updateRoomHousekeeping(targetRoomNo, 'Occupied');
+        }
       } else {
         const entry = (booking.rawEntry || booking.raw) as RoomChartEntry;
         const subtotal = effectiveRate * nights;
@@ -1395,6 +1433,29 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
       window.removeEventListener('mouseup', handleGlobalMouseUp);
     };
   }, [commitStretch, commitAdjustCheckIn]);
+
+  // Global Escape key dismissal for open operations modals (when not actively saving)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (roomMovePayload && !roomMoveSaving) { setRoomMovePayload(null); setRoomMoveError(null); return; }
+      if (adjustModalData && !adjustSaving) { setAdjustModalData(null); return; }
+      if (showRoomShift) { setShowRoomShift(false); setSelectedBooking(null); return; }
+      if (showExtendStay) { setShowExtendStay(false); setSelectedBooking(null); return; }
+      if (showCheckOut) { setShowCheckOut(false); setSelectedBooking(null); return; }
+      if (showCheckIn) { setShowCheckIn(false); setSelectedBooking(null); return; }
+      if (showFolio) { setShowFolio(false); setSelectedBooking(null); return; }
+      if (showWalkIn) { setShowWalkIn(false); return; }
+      if (showNewBooking && !saving) { setShowNewBooking(false); setBookFullHotelPreset(false); return; }
+      if (selectedBooking) { setSelectedBooking(null); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    roomMovePayload, roomMoveSaving, adjustModalData, adjustSaving,
+    showRoomShift, showExtendStay, showCheckOut, showCheckIn, showFolio,
+    showWalkIn, showNewBooking, saving, selectedBooking,
+  ]);
 
   const isMoveConflict = useMemo(() => {
     if (!movingBooking || !moveTargetRoom || !moveTargetCheckIn) return false;
@@ -1826,7 +1887,7 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
                             <span className="text-sm font-extrabold text-slate-900 tracking-tight">{room.room_no}</span>
                             {room.floor && (
                               <span className="text-[9px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                                F{room.floor}
+                                {formatFloorBadge(room.floor)}
                               </span>
                             )}
                           </div>

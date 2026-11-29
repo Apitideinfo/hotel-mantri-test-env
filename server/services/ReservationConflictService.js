@@ -164,7 +164,7 @@ export const checkRoomAvailability = async ({
 
   const physicalRoomQuery = supabase
     .from('rooms')
-    .select('id, room_no, is_active, room_status, block_reason')
+    .select('id, room_no, is_active, room_status, housekeeping_status, block_reason')
     .eq('hotel_id', hotelId)
     .eq('room_no', normRoom)
     .maybeSingle();
@@ -261,11 +261,14 @@ export const checkRoomAvailability = async ({
     }
 
     const st = String(physicalRoom.room_status || '').toLowerCase();
-    if (st === 'blocked' || st === 'maintenance' || st === 'out of service' || st === 'out of order') {
+    const hk = String(physicalRoom.housekeeping_status || '').toLowerCase();
+    const nonAssignable = new Set(['blocked', 'maintenance', 'out of service', 'out of order']);
+    if (nonAssignable.has(st) || nonAssignable.has(hk)) {
+      const reasonLabel = nonAssignable.has(hk) ? physicalRoom.housekeeping_status : physicalRoom.room_status;
       return {
         available: false,
         code: 'ROOM_UNAVAILABLE',
-        message: `Room ${normRoom} is currently marked as ${physicalRoom.room_status}${physicalRoom.block_reason ? ` (${physicalRoom.block_reason})` : ''}.`,
+        message: `Room ${normRoom} is currently marked as ${reasonLabel}${physicalRoom.block_reason ? ` (${physicalRoom.block_reason})` : ''}.`,
       };
     }
   }
@@ -654,7 +657,10 @@ export const getCategoryPhysicalRoomAvailability = async ({
       continue;
     }
 
-    if (nonAssignableStatuses.has(String(room.room_status || '').toLowerCase())) {
+    if (
+      nonAssignableStatuses.has(String(room.room_status || '').toLowerCase()) ||
+      nonAssignableStatuses.has(String(room.housekeeping_status || '').toLowerCase())
+    ) {
       unavailableRoomNos.push(room.room_no);
       continue;
     }

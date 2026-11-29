@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { getCurrentHotelId } from './api';
+import { apiFetch } from './api-fetch';
 import type {
   PosMenuCategory, PosMenuCategoryInput, PosMenuItem, PosMenuItemInput,
   PosArea, PosAreaInput, PosTable, PosTableInput, PosTableStatus,
@@ -703,7 +704,7 @@ export const getKitchenSummary = async (): Promise<KitchenSummary> => {
 
 // ── Billing & Payment ──
 
-import { addFolioCharge } from './api-frontoffice';
+import { addFolioCharge, deleteFolioCharge, getFolioCharges } from './api-frontoffice';
 import type { FolioChargeInput } from './types';
 
 // ── Bill number generation (property-unique, retry-safe) ──
@@ -922,18 +923,56 @@ export const postToRoom = async (
   roomNo: string,
 ): Promise<{ payment: PosPayment; folioChargeId: string }> => {
   const hotelId = getCurrentHotelId();
+  const safeAmount = Number(amount);
+  if (!billId || !orderId || !roomChartEntryId) {
+    throw new Error('Bill ID, Order ID, and active Room Folio ID are required for Post to Room.');
+  }
+  if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+    throw new Error('Post to Room amount must be greater than ₹0.');
+  }
 
-  // 1. Create folio charge via existing PMS path
+  // 0. Verify target room chart entry exists for this hotel and is still In-House (not checked out)
+  const { data: roomEntry, error: entryErr } = await supabase
+    .from('room_chart_entries')
+    .select('id, hotel_id, room_no, checked_out_at, invoice_total, pay_advance, pay_cash, pay_upi, pay_card, pay_bank')
+    .eq('hotel_id', hotelId)
+    .eq('id', roomChartEntryId)
+    .maybeSingle();
+  if (entryErr) throw entryErr;
+  if (!roomEntry) {
+    throw new Error(`In-house folio for Room ${roomNo} could not be found.`);
+  }
+  if ((roomEntry as any).checked_out_at) {
+    throw new Error(`Room ${roomNo} has already checked out and cannot accept new POS room charges.`);
+  }
+
+  // 1. Idempotency guard: prevent duplicate folio charges on double-click/retry
+  const { data: existingPost } = await supabase
+    .from('pos_payments')
+    .select('*')
+    .eq('hotel_id', hotelId)
+    .eq('bill_id', billId)
+    .eq('payment_mode', 'post_to_room')
+    .maybeSingle();
+
+  if (existingPost && (existingPost as any).folio_charge_id) {
+    return {
+      payment: existingPost as PosPayment,
+      folioChargeId: String((existingPost as any).folio_charge_id),
+    };
+  }
+
+  // 2. Create folio charge via existing PMS path
   const folioInput: FolioChargeInput = {
     entry_id: roomChartEntryId,
     charge_type: 'Room Service',
     description: `Restaurant POS Bill ${billNumber} — Room ${roomNo} — ${guestName}`,
-    amount,
+    amount: safeAmount,
     quantity: 1,
   };
   const folioCharge = await addFolioCharge(folioInput);
 
-  // 2. Record pos_payment with post_to_room mode, linked to folio
+  // 3. Record pos_payment with post_to_room mode, rolling back folio charge if insert fails
   const { data, error } = await supabase
     .from('pos_payments')
     .insert({
@@ -941,13 +980,35 @@ export const postToRoom = async (
       bill_id: billId,
       order_id: orderId,
       payment_mode: 'post_to_room',
-      amount,
+      amount: safeAmount,
       room_chart_entry_id: roomChartEntryId,
       folio_charge_id: folioCharge.id,
     })
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    try {
+      await deleteFolioCharge(folioCharge.id);
+    } catch { /* best-effort rollback */ }
+    throw error;
+  }
+
+  // 4. Keep guest folio pay_balance synchronized cleanly with latest extra charges
+  try {
+    const charges = await getFolioCharges(roomChartEntryId);
+    const extraTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0) * (Number(c.quantity) || 1), 0);
+    const re = roomEntry as any;
+    const paid = Math.max(
+      Number(re.pay_advance) || 0,
+      (Number(re.pay_cash) || 0) + (Number(re.pay_upi) || 0) + (Number(re.pay_card) || 0) + (Number(re.pay_bank) || 0),
+    );
+    const updatedBalance = Math.max(0, (Number(re.invoice_total) || 0) + extraTotal - paid);
+    await supabase
+      .from('room_chart_entries')
+      .update({ pay_balance: updatedBalance })
+      .eq('hotel_id', hotelId)
+      .eq('id', roomChartEntryId);
+  } catch { /* non-fatal sync; CheckOutModal dynamically sums folio_charges */ }
 
   return { payment: data as PosPayment, folioChargeId: folioCharge.id };
 };
@@ -1458,32 +1519,12 @@ export const getPosReportData = async (range: PosDateRange): Promise<PosReportDa
 // Deletes only rows where is_test_data = true; real POS data is untouched.
 // Order matters: child tables first, then parent tables.
 
-export const removePosTestData = async (): Promise<{ deleted: Record<string, number> }> => {
-  const hotelId = getCurrentHotelId();
-  const deleted: Record<string, number> = {};
-
-  const tables = [
-    'pos_kot_items',
-    'pos_kots',
-    'pos_payments',
-    'pos_bills',
-    'pos_order_items',
-    'pos_orders',
-    'pos_tables',
-    'pos_areas',
-    'pos_menu_items',
-    'pos_menu_categories',
-  ] as const;
-
-  for (const t of tables) {
-    const { count, error } = await supabase
-      .from(t)
-      .delete({ count: 'exact' })
-      .eq('hotel_id', hotelId)
-      .eq('is_test_data', true);
-    if (error) throw error;
-    deleted[t] = count ?? 0;
-  }
-
-  return { deleted };
+export const removePosTestData = async (
+  confirmation = 'REMOVE POS TEST DATA',
+): Promise<{ deleted: Record<string, number> }> => {
+  const res = await apiFetch('/api/pos/remove-test-data', {
+    method: 'POST',
+    body: JSON.stringify({ confirmation }),
+  });
+  return { deleted: (res?.deleted as Record<string, number>) ?? {} };
 };

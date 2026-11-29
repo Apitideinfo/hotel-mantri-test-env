@@ -731,42 +731,25 @@ export const deleteReservation = async (id: string): Promise<Reservation | null>
   return existing as Reservation | null;
 };
 
-export const deleteAllReservations = async (): Promise<DeleteReservationsResult> => {
-  const hotelId = getCurrentHotelId();
+export const deleteAllReservations = async (
+  confirmation = 'DELETE ALL RESERVATIONS',
+  reason = 'Super Admin bulk reservation deletion',
+): Promise<DeleteReservationsResult> => {
+  const res = await apiFetch('/api/reservations/delete-all', {
+    method: 'POST',
+    body: JSON.stringify({ confirmation, reason }),
+  });
 
-  // 1. Fetch count and list of active reservations before deletion (for undo restoration)
-  const { data: list } = await supabase
-    .from('reservations')
-    .select('*')
-    .eq('hotel_id', hotelId);
-
-  const count = list?.length || 0;
-  if (count === 0) return { count: 0, deleted: [] };
-
-  // 2. Unlink any room chart entries pointing to reservations
-  await supabase
-    .from('room_chart_entries')
-    .update({ reservation_id: null })
-    .eq('hotel_id', hotelId);
-
-  // 3. Delete linked alerts and groups
-  await supabase.from('reservation_alerts').delete().eq('hotel_id', hotelId);
-  await supabase.from('reservation_groups').delete().eq('hotel_id', hotelId);
-
-  // 4. Delete all reservations for this hotel
-  const { error } = await supabase
-    .from('reservations')
-    .delete()
-    .eq('hotel_id', hotelId);
-  if (error) throw error;
-
-  // 5. Notify channels & dispatch local sync events
+  // Notify channels & dispatch local sync events
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
     window.dispatchEvent(new CustomEvent('hotel_mantri_availability_updated'));
   }
 
-  return { count, deleted: (list as Reservation[]) || [] };
+  return {
+    count: Number(res?.count) || 0,
+    deleted: (res?.deleted as Reservation[]) || [],
+  };
 };
 
 export const bulkDeleteReservations = async (ids: string[]): Promise<DeleteReservationsResult> => {
@@ -2466,7 +2449,7 @@ export const getReservationConfirmationData = async (
       guest = {
         id: g.id,
         name: g.name || guest.name,
-        phone: g.phone || guest.phone,
+        phone: g.mobile || g.phone || guest.phone,
         email: g.email || guest.email,
         address: g.address || guest.address,
       };
@@ -2683,15 +2666,15 @@ export const buildWhatsAppConfirmationText = (data: ReservationConfirmationData)
     `Check-out: ${data.dates.checkOut}`,
     `Nights: ${data.dates.nights}`,
     '',
-    `Grand Total: ₹${Math.round(data.charges.totalAmount).toLocaleString('en-IN')}`,
-    `Received: ₹${Math.round(data.payments.advancePaid).toLocaleString('en-IN')}`,
-    `Balance: ₹${Math.round(data.balance).toLocaleString('en-IN')}`,
+    `Grand Total: ₹${Math.round(Number(data.charges.totalAmount) || 0).toLocaleString('en-IN')}`,
+    `Received: ₹${Math.round(Number(data.payments.advancePaid) || 0).toLocaleString('en-IN')}`,
+    `Balance: ₹${Math.round(Number(data.balance) || 0).toLocaleString('en-IN')}`,
   ];
   return lines.join('\n');
 };
 
 /**
- * Sends reservation confirmation via Whinta WhatsApp Business API (server-side)
+ * Sends reservation confirmation via Meta WhatsApp Cloud API (server-side)
  */
 export const sendReservationConfirmationWhatsApp = async (
   reservationId: string,
@@ -2705,7 +2688,7 @@ export const sendReservationConfirmationWhatsApp = async (
   });
 
   if (!res.success) {
-    const error: any = new Error(res.message || 'Failed to dispatch WhatsApp confirmation via Whinta.');
+    const error: any = new Error(res.message || 'Failed to dispatch WhatsApp confirmation via Meta WhatsApp.');
     error.whatsappDirectUrl = res.whatsappDirectUrl;
     error.code = res.code;
     throw error;
@@ -2715,7 +2698,7 @@ export const sendReservationConfirmationWhatsApp = async (
 };
 
 /**
- * Dispatches WhatsApp reservation confirmation via Whinta (Section 15)
+ * Dispatches WhatsApp reservation confirmation via Meta WhatsApp Cloud API
  */
 export const openWhatsAppConfirmation = async (
   data: ReservationConfirmationData

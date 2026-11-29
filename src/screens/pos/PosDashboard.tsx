@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { getPosDashboardStats, removePosTestData } from '@/lib/api-pos';
 import type { PosDashboardStats } from '@/lib/api-pos';
+import { useAuth } from '@/lib/auth';
 import { AreaChart, BarChart, DonutChart } from '@/components/charts';
 
 interface PosDashboardProps {
@@ -33,21 +34,26 @@ const statusCls: Record<string, string> = {
 };
 
 export const PosDashboard = ({ onBack, onNavigate }: PosDashboardProps) => {
+  const { role } = useAuth();
+  const canCleanTestData = role === 'super_admin';
   const [stats, setStats] = useState<PosDashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showTestCleanup, setShowTestCleanup] = useState(false);
+  const [cleanupConfirmText, setCleanupConfirmText] = useState('');
   const [cleanupLoading, setCleanupLoading] = useState(false);
   const [cleanupMsg, setCleanupMsg] = useState<string | null>(null);
 
   const handleCleanup = async () => {
+    if (!canCleanTestData || cleanupConfirmText.trim() !== 'REMOVE POS TEST DATA') return;
     setCleanupLoading(true);
     setCleanupMsg(null);
     try {
-      const { deleted } = await removePosTestData();
+      const { deleted } = await removePosTestData(cleanupConfirmText.trim());
       const total = Object.values(deleted).reduce((a, b) => a + b, 0);
       setCleanupMsg(`Removed ${total} test records (categories, items, areas, tables, orders, KOTs, bills, payments).`);
       setShowTestCleanup(false);
+      setCleanupConfirmText('');
       await load();
     } catch (e) {
       setCleanupMsg(e instanceof Error ? e.message : 'Failed to remove test data');
@@ -95,14 +101,16 @@ export const PosDashboard = ({ onBack, onNavigate }: PosDashboardProps) => {
             <h1 className="text-lg font-bold text-brand-navy-800">POS Dashboard</h1>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <button
-              onClick={() => setShowTestCleanup(true)}
-              className="text-xs font-semibold text-red-500 hover:text-red-600 border border-red-200 hover:border-red-300 rounded-lg px-2.5 py-1 transition"
-              title="Remove all POS test/demo data"
-            >
-              Remove Test Data
-            </button>
-            <button onClick={load} className="text-xs font-semibold text-brand-600 hover:text-brand-700">
+            {canCleanTestData && (
+              <button
+                onClick={() => setShowTestCleanup(true)}
+                className="text-xs font-semibold text-red-500 hover:text-red-600 border border-red-200 hover:border-red-300 rounded-lg px-2.5 py-1 transition cursor-pointer"
+                title="Remove all POS test/demo data (Super Admin only)"
+              >
+                Remove Test Data
+              </button>
+            )}
+            <button onClick={load} className="text-xs font-semibold text-brand-600 hover:text-brand-700 cursor-pointer">
               Refresh
             </button>
           </div>
@@ -279,14 +287,27 @@ export const PosDashboard = ({ onBack, onNavigate }: PosDashboardProps) => {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowTestCleanup(false)}>
             <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4 p-5" onClick={(e) => e.stopPropagation()}>
               <h3 className="text-base font-bold text-slate-800 mb-2">Remove POS Test Data?</h3>
-              <p className="text-sm text-slate-500 mb-4">
-                This will permanently delete all POS records marked as test data — categories, menu items, areas, tables, orders, KOTs, bills, and payments. Real POS data and all other modules (PMS, Finance, Reservations) are not affected.
+              <p className="text-sm text-slate-500 mb-3">
+                This will permanently delete all POS records marked as test data — categories, menu items, areas, tables, orders, KOTs, bills, and payments. Real POS data and all other modules (PMS, Finance, Reservations) are not affected. This action is audited under your Super Admin account.
               </p>
+              <div className="mb-4">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Type <span className="font-mono text-red-600 select-all">REMOVE POS TEST DATA</span> to confirm:
+                </label>
+                <input
+                  type="text"
+                  value={cleanupConfirmText}
+                  onChange={(e) => setCleanupConfirmText(e.target.value)}
+                  placeholder="REMOVE POS TEST DATA"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                  disabled={cleanupLoading}
+                />
+              </div>
               <div className="flex justify-end gap-2">
-                <button onClick={() => setShowTestCleanup(false)} className="px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition">Cancel</button>
+                <button onClick={() => { setShowTestCleanup(false); setCleanupConfirmText(''); }} className="px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition">Cancel</button>
                 <button
                   onClick={handleCleanup}
-                  disabled={cleanupLoading}
+                  disabled={cleanupLoading || cleanupConfirmText.trim() !== 'REMOVE POS TEST DATA'}
                   className="px-3 py-2 text-sm font-semibold text-white bg-red-500 hover:bg-red-600 disabled:opacity-50 rounded-lg transition"
                 >
                   {cleanupLoading ? 'Removing…' : 'Remove Test Data'}

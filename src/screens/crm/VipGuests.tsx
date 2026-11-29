@@ -3,6 +3,7 @@ import { Star, Phone, Mail, Building2, ArrowLeft, Loader2, AlertCircle, Users, M
 import type { Guest } from '@/lib/types-crm';
 import { VIP_BADGE_COLORS, LOYALTY_COLORS } from '@/lib/types-crm';
 import { getVipGuests } from '@/lib/api-crm';
+import { buildWhatsAppLink } from '@/lib/phone';
 import { Guest360 } from './Guest360';
 
 export const VipGuests = ({ onBack }: { onBack: () => void }) => {
@@ -100,8 +101,8 @@ export const VipGuests = ({ onBack }: { onBack: () => void }) => {
                           <Phone className="w-3 h-3" /> Call
                         </a>
                       )}
-                      {g.mobile && (
-                        <a href={`https://wa.me/91${g.mobile.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+                      {buildWhatsAppLink(g.mobile) && (
+                        <a href={buildWhatsAppLink(g.mobile) || undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
                           className="flex-1 flex items-center justify-center gap-1 py-1.5 text-xs font-semibold text-teal-600 bg-teal-50 hover:bg-teal-100 rounded-lg">
                           <MessageCircle className="w-3 h-3" /> WhatsApp
                         </a>

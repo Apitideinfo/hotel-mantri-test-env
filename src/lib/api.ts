@@ -7,7 +7,7 @@ import type {
 } from './types';
 import { normalizePayMode } from './types';
 import type { Reservation } from './types-reservations';
-import { calcCashClosing, toNum, buildDerivedReport, aggregateRoomChart, buildMtdYtdFromDaily, buildCashFlow, calcTotalRevenue, aggregateDerived, getTodayLocal, calcStayNights, isStayOccupiedOnDate, addDays, reconcilePeriodFinances } from './calc';
+import { calcCashClosing, toNum, buildDerivedReport, aggregateRoomChart, buildMtdYtdFromDaily, buildCashFlow, calcTotalRevenue, aggregateDerived, getTodayLocal, calcStayNights, isStayOccupiedOnDate, addDays, reconcilePeriodFinances, daysInMonth, ytdDays } from './calc';
 import { reconcilePaymentLedger, type PaymentTransaction } from './financialLedger';
 
 import { getExpenseEntriesForDate, getExpenseEntriesForDateRange, getRevenueEntriesForDate, getRevenueEntriesForDateRange } from './api-finance';
@@ -775,6 +775,63 @@ export const saveOtherEntries = async (
 
 // ---- Derived report (the single source of truth for MIS) ----
 
+/**
+ * Shared IST-safe POS collection fetcher for consistent Day Closing, Dashboard, MIS, MTD & YTD reporting.
+ * Excludes 'post_to_room' (already billed on room folio) and voided bills.
+ */
+const toIstDateStr = (iso: string): string => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(iso));
+  } catch {
+    return String(iso || '').slice(0, 10);
+  }
+};
+
+const fetchPosRevenueByDate = async (
+  hotelId: string,
+  startDate: string,
+  endDate: string,
+): Promise<Map<string, { category: string; amount: number; payment_mode?: string }[]>> => {
+  const map = new Map<string, { category: string; amount: number; payment_mode?: string }[]>();
+  try {
+    const { data, error } = await supabase
+      .from('pos_payments')
+      .select('payment_mode, amount, created_at, pos_bills(status)')
+      .eq('hotel_id', hotelId)
+      .gte('created_at', `${startDate}T00:00:00+05:30`)
+      .lte('created_at', `${endDate}T23:59:59.999+05:30`);
+
+    let rows = (data as Array<{ payment_mode: string; amount: number; created_at: string; pos_bills?: { status?: string } | Array<{ status?: string }> | null }> | null) ?? [];
+    if (error) {
+      const fb = await supabase
+        .from('pos_payments')
+        .select('payment_mode, amount, created_at')
+        .eq('hotel_id', hotelId)
+        .gte('created_at', `${startDate}T00:00:00+05:30`)
+        .lte('created_at', `${endDate}T23:59:59.999+05:30`);
+      rows = (fb.data as any[]) ?? [];
+    }
+
+    for (const p of rows) {
+      if (!p || p.payment_mode === 'post_to_room') continue;
+      const billStatus = Array.isArray(p.pos_bills) ? p.pos_bills[0]?.status : p.pos_bills?.status;
+      if (String(billStatus || '').toLowerCase() === 'void') continue;
+      const ds = toIstDateStr(p.created_at);
+      if (!ds || ds < startDate || ds > endDate) continue;
+      const arr = map.get(ds) ?? [];
+      arr.push({
+        category: 'Restaurant POS',
+        amount: Number(p.amount) || 0,
+        payment_mode: p.payment_mode,
+      });
+      map.set(ds, arr);
+    }
+  } catch {
+    // Non-fatal: return empty map if POS schema is absent on legacy hotels
+  }
+  return map;
+};
+
 export const getPrevCashClosingDerived = async (
   date: string, openingBalance: number
 ): Promise<number> => {
@@ -800,7 +857,7 @@ export const getPrevCashClosingDerived = async (
   const settings = await getSettings();
   const totalRooms = settings.total_rooms;
 
-  const [allEntries, allOther, allFinance, allRevenue, timelineEvents, reservations] = await Promise.all([
+  const [allEntries, allOther, allFinance, allRevenue, posByDate, timelineEvents, reservations] = await Promise.all([
     supabase.from('room_chart_entries').select('*')
       .eq('hotel_id', hotelId)
       .gte('report_date', lookbackForMonth).lte('report_date', prevStr)
@@ -817,6 +874,7 @@ export const getPrevCashClosingDerived = async (
       }),
     getExpenseEntriesForDateRange(monthStart, prevStr),
     getRevenueEntriesForDateRange(monthStart, prevStr),
+    fetchPosRevenueByDate(hotelId, monthStart, prevStr),
     Promise.resolve(
       supabase.from('booking_timeline')
         .select('id,hotel_id,reservation_id,entry_id,event_type,event_amount,event_data,status,event_description,performed_by,created_at')
@@ -855,11 +913,16 @@ export const getPrevCashClosingDerived = async (
     arr.push({ category: fe.category_name, amount: fe.amount, payment_mode: fe.payment_mode });
     financeByDate.set(fe.entry_date, arr);
   }
-  const revenueByDate = new Map<string, { category: string; amount: number }[]>();
+  const revenueByDate = new Map<string, { category: string; amount: number; payment_mode?: string }[]>();
   for (const re of allRevenue) {
     const arr = revenueByDate.get(re.entry_date) ?? [];
-    arr.push({ category: re.revenue_head, amount: re.amount });
+    arr.push({ category: re.revenue_head, amount: re.amount, payment_mode: (re as any).payment_mode });
     revenueByDate.set(re.entry_date, arr);
+  }
+  for (const [ds, posList] of posByDate.entries()) {
+    const arr = revenueByDate.get(ds) ?? [];
+    arr.push(...posList);
+    revenueByDate.set(ds, arr);
   }
   const datesWithData: string[] = [];
   const maxDay = parseInt(prevStr.slice(8, 10), 10);
@@ -896,7 +959,7 @@ export const getDerivedReport = async (
   date: string, totalRooms: number, openingBalance: number
 ): Promise<DerivedReport> => {
   const hotelId = getCurrentHotelId();
-  const [entries, other, prevClosing, financeEntries, revenueEntries, closeRecord, timelineEvents, reservations] = await Promise.all([
+  const [entries, other, prevClosing, financeEntries, revenueEntries, posPaymentsRes, closeRecord, timelineEvents, reservations] = await Promise.all([
     getRoomChart(date),
     getOtherEntries(date).then((o) => o ?? {
       report_date: date, kitchen: 0, other_income: 0, housekeeping_supply: 0,
@@ -906,6 +969,7 @@ export const getDerivedReport = async (
     getPrevCashClosingDerived(date, openingBalance),
     getExpenseEntriesForDate(date),
     getRevenueEntriesForDate(date),
+    fetchPosRevenueByDate(hotelId, date, date).then((m) => m.get(date) ?? []),
     Promise.resolve(
       supabase.from('day_close_records').select('status')
         .eq('hotel_id', hotelId)
@@ -932,7 +996,21 @@ export const getDerivedReport = async (
 
   ]);
   const financeAgg = (financeEntries as ExpenseEntry[]).map((e: ExpenseEntry) => ({ category: e.category_name, amount: e.amount, payment_mode: e.payment_mode }));
-  const revenueAgg = (revenueEntries as RevenueEntry[]).map((e: RevenueEntry) => ({ category: e.revenue_head, amount: e.amount }));
+  const revenueAgg: { category: string; amount: number; payment_mode?: string }[] = (revenueEntries as RevenueEntry[]).map((e: RevenueEntry) => ({
+    category: e.revenue_head,
+    amount: e.amount,
+    payment_mode: (e as any).payment_mode,
+  }));
+
+  // Incorporate POS collections (preserving exact payment_mode so UPI/Card/Bank never pollute Cash Drawer)
+  for (const posP of posPaymentsRes) {
+    revenueAgg.push({
+      category: posP.category || 'Restaurant POS',
+      amount: Number(posP.amount) || 0,
+      payment_mode: posP.payment_mode,
+    });
+  }
+
   const paymentTransactions = reconcilePaymentLedger({
     timelineEvents: timelineEvents as any[],
     reservations: reservations as Reservation[],
@@ -956,10 +1034,11 @@ export const getDerivedReportsForMonth = async (
   const timelineStart = addDays(start, -30);
   const timelineEnd = addDays(end, 2);
 
-  const [entries, financeEntries, revenueEntries, otherEntries, closedRecords, monthReservations, timelineEntries] = await Promise.all([
+  const [entries, financeEntries, revenueEntries, posByDate, otherEntries, closedRecords, monthReservations, timelineEntries] = await Promise.all([
     getRoomChartForMonth(year, month),
     getExpenseEntriesForDateRange(start, end),
     getRevenueEntriesForDateRange(start, end),
+    fetchPosRevenueByDate(hotelId, start, end),
     supabase.from('other_daily_entries').select('*')
       .eq('hotel_id', hotelId)
       .gte('report_date', start).lte('report_date', end)
@@ -994,11 +1073,16 @@ export const getDerivedReportsForMonth = async (
     arr.push({ category: fe.category_name, amount: fe.amount, payment_mode: fe.payment_mode });
     financeByDate.set(fe.entry_date, arr);
   }
-  const revenueByDate = new Map<string, { category: string; amount: number }[]>();
+  const revenueByDate = new Map<string, { category: string; amount: number; payment_mode?: string }[]>();
   for (const re of revenueEntries) {
     const arr = revenueByDate.get(re.entry_date) ?? [];
-    arr.push({ category: re.revenue_head, amount: re.amount });
+    arr.push({ category: re.revenue_head, amount: re.amount, payment_mode: (re as any).payment_mode });
     revenueByDate.set(re.entry_date, arr);
+  }
+  for (const [ds, posList] of posByDate.entries()) {
+    const arr = revenueByDate.get(ds) ?? [];
+    arr.push(...posList);
+    revenueByDate.set(ds, arr);
   }
   const otherByDate = new Map<string, OtherDailyEntries>();
   for (const o of otherEntries) {
@@ -1054,7 +1138,7 @@ export const getDerivedReportsForYear = async (
   const end = `${year}-12-31`;
   const lookbackDate = addDays(start, -60);
   const lookaheadDate = addDays(end, 7);
-  const [allEntries, allOther, allFinance, allRevenue, closedRecords, timelineEntries, allReservations] = await Promise.all([
+  const [allEntries, allOther, allFinance, allRevenue, posByDateYear, closedRecords, timelineEntries, allReservations] = await Promise.all([
     supabase.from('room_chart_entries').select('*')
       .eq('hotel_id', hotelId)
       .gte('report_date', lookbackDate).lte('report_date', lookaheadDate)
@@ -1066,6 +1150,7 @@ export const getDerivedReportsForYear = async (
       .then(({ data, error }) => { if (error) throw error; return (data as OtherDailyEntries[]) ?? []; }),
     getExpenseEntriesForDateRange(start, end),
     getRevenueEntriesForDateRange(start, end),
+    fetchPosRevenueByDate(hotelId, start, end),
     Promise.resolve(
       supabase.from('day_close_records').select('business_date')
         .eq('hotel_id', hotelId)
@@ -1101,11 +1186,16 @@ export const getDerivedReportsForYear = async (
     arr.push({ category: fe.category_name, amount: fe.amount, payment_mode: fe.payment_mode });
     financeByDate.set(fe.entry_date, arr);
   }
-  const revenueByDate = new Map<string, { category: string; amount: number }[]>();
+  const revenueByDate = new Map<string, { category: string; amount: number; payment_mode?: string }[]>();
   for (const re of allRevenue) {
     const arr = revenueByDate.get(re.entry_date) ?? [];
-    arr.push({ category: re.revenue_head, amount: re.amount });
+    arr.push({ category: re.revenue_head, amount: re.amount, payment_mode: (re as any).payment_mode });
     revenueByDate.set(re.entry_date, arr);
+  }
+  for (const [ds, posList] of posByDateYear.entries()) {
+    const arr = revenueByDate.get(ds) ?? [];
+    arr.push(...posList);
+    revenueByDate.set(ds, arr);
   }
 
   // Walk forward from Jan 1, computing cash closing in a single pass
@@ -1489,12 +1579,14 @@ export const getOperationsBoardData = async (targetDate?: string): Promise<Dashb
     const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
     const yearStart = `${year}-01-01`;
 
-    const [todayEntries, todayOther, todayFinance, todayRevenue, monthReports, ranking, closeRecords, allRooms, allCategories, todayReservations, todayBlocks, todayRestrictions, todayTimeline] = await Promise.all([
+    const [todayEntries, todayOther, todayFinance, todayRevenue, todayPosEntries, monthReports, yearReports, ranking, closeRecords, allRooms, allCategories, todayReservations, todayBlocks, todayRestrictions, todayTimeline] = await Promise.all([
       getRoomChart(todayStr).catch(() => []),
       getOtherEntries(todayStr).catch(() => null),
       getExpenseEntriesForDate(todayStr).catch(() => []),
       getRevenueEntriesForDate(todayStr).catch(() => []),
+      fetchPosRevenueByDate(hotelId, todayStr, todayStr).then((m) => m.get(todayStr) ?? []),
       getDerivedReportsForMonth(year, month, totalRooms, openingBalance).catch(() => []),
+      getDerivedReportsForYear(year, totalRooms, openingBalance).catch(() => []),
       getCompanyRevenueRanking(yearStart, todayStr).catch(() => []),
       Promise.resolve(
         supabase.from('day_close_records')
@@ -1554,23 +1646,45 @@ export const getOperationsBoardData = async (targetDate?: string): Promise<Dashb
     const todayReport = buildDerivedReport(
       todayStr, todayEntries, otherDefault, prevClosing, totalRooms,
       todayFinance.map((e: ExpenseEntry) => ({ category: e.category_name, amount: e.amount, payment_mode: e.payment_mode })),
-      todayRevenue.map((e: RevenueEntry) => ({ category: e.revenue_head, amount: e.amount })),
+      [
+        ...todayRevenue.map((e: RevenueEntry) => ({ category: e.revenue_head, amount: e.amount, payment_mode: (e as any).payment_mode })),
+        ...todayPosEntries,
+      ],
       todayPayments,
     );
 
-    const closedMtdReports = monthReports.filter((r: DerivedReport) => r.day_status === 'closed');
     const lastClosed = closeRecords.length > 0 ? closeRecords[0].business_date : null;
-    // When no business dates have been formally closed yet, aggregate active month reports up to todayStr
-    const mtdReportsToUse = closedMtdReports.length > 0
-      ? closedMtdReports
-      : monthReports.filter((r: DerivedReport) => r.report_date <= todayStr);
-    const mtdAgg = aggregateDerived(mtdReportsToUse, totalRooms, new Date(year, month, 0).getDate());
 
-    const closedYearReports = monthReports.filter((r: DerivedReport) => r.day_status === 'closed');
-    const ytdReportsToUse = closedYearReports.length > 0
-      ? closedYearReports
-      : monthReports.filter((r: DerivedReport) => r.report_date <= todayStr);
-    const ytdAgg = aggregateDerived(ytdReportsToUse, totalRooms, 365);
+    // Authoritative Single Source of Truth: include all operational days up to todayStr
+    // (never discard unclosed active days just because one historical day was closed)
+    const activeRoomsList = allRooms.filter((r: Room) => r.is_active);
+    const oooByRoomStatus = new Set(
+      activeRoomsList
+        .filter((r: Room) => {
+          const hk = String(r.housekeeping_status || '').toLowerCase();
+          const st = String(r.room_status || '').toLowerCase();
+          return hk === 'out of order' || st === 'out of order';
+        })
+        .map((r: Room) => r.room_no.trim().toLowerCase()),
+    );
+    const oooRoomNos = new Set([
+      ...oooByRoomStatus,
+      ...todayBlocks.filter((b: { block_type: string; room_no: string }) => b.block_type === 'OutOfOrder').map((b: { room_no: string }) => b.room_no.trim().toLowerCase()),
+    ]);
+    const oooCount = oooRoomNos.size;
+    const todayDateObj = new Date(todayStr + 'T00:00:00');
+    const currentCalendarStr = getTodayLocal();
+    const isViewingCurrentMonth = todayStr.slice(0, 7) === currentCalendarStr.slice(0, 7);
+    const mtdPeriodDays = isViewingCurrentMonth
+      ? Math.max(1, parseInt(todayStr.slice(8, 10), 10) || 1)
+      : daysInMonth(year, month);
+    const ytdPeriodDays = ytdDays(todayDateObj);
+
+    const mtdReportsToUse = monthReports.filter((r: DerivedReport) => r.report_date <= todayStr);
+    const mtdAgg = aggregateDerived(mtdReportsToUse, totalRooms, mtdPeriodDays, oooCount * mtdPeriodDays);
+
+    const ytdReportsToUse = yearReports.filter((r: DerivedReport) => r.report_date <= todayStr);
+    const ytdAgg = aggregateDerived(ytdReportsToUse, totalRooms, ytdPeriodDays, oooCount * ytdPeriodDays);
 
     const weekReports: DerivedReport[] = [];
     for (let i = 6; i >= 0; i--) {
@@ -1629,12 +1743,11 @@ export const getOperationsBoardData = async (targetDate?: string): Promise<Dashb
       }
     }
 
-    const activeRooms = allRooms.filter((r: Room) => r.is_active);
+    const activeRooms = activeRoomsList;
     const occupiedRoomNos = new Set(todayEntries.map((e: RoomChartEntry) => e.room_no.trim().toLowerCase()));
     const reservedRoomNos = new Set(todayReservations.filter((r: { status: string; room_no: string }) => r.status === 'confirmed').map((r: { room_no: string }) => r.room_no.trim().toLowerCase()));
     const blockedRoomNos = new Set(todayBlocks.filter((b: { block_type: string; room_no: string }) => b.block_type === 'Blocked').map((b: { room_no: string }) => b.room_no.trim().toLowerCase()));
     const maintenanceRoomNos = new Set(todayBlocks.filter((b: { block_type: string; room_no: string }) => b.block_type === 'HouseUse').map((b: { room_no: string }) => b.room_no.trim().toLowerCase()));
-    const oooRoomNos = new Set(todayBlocks.filter((b: { block_type: string; room_no: string }) => b.block_type === 'OutOfOrder').map((b: { room_no: string }) => b.room_no.trim().toLowerCase()));
     const roomPreview = {
       categories: allCategories.map((cat: RoomCategory) => {
         const catRooms = activeRooms.filter((r: Room) => r.category_id === cat.id);
@@ -1665,9 +1778,9 @@ export const getOperationsBoardData = async (targetDate?: string): Promise<Dashb
     const departures = todayReservations.filter((r: { check_out_date: string; status: string }) => r.check_out_date === todayStr && r.status !== 'cancelled' && r.status !== 'no_show').length;
     const inHouse = todayEntries.length;
     const totalAuthoritativeAvailable = roomPreview.categories.reduce((sum: number, c: { available?: number }) => sum + (c.available ?? 0), 0);
-    const available = roomPreview.categories.length > 0 && todayRestrictions.length > 0
+    const available = roomPreview.categories.length > 0
       ? totalAuthoritativeAvailable
-      : Math.max(0, activeRooms.length - inHouse);
+      : Math.max(0, activeRooms.length - inHouse - oooCount);
 
     // Live in-house folio due across currently active reservations & in-house room chart entries
     const inHouseResvDue = todayReservations.reduce((sum: number, r: { invoice_total?: number; rate?: number; nights?: number; advance_paid?: number; pay_cash?: number; pay_bank?: number; pay_upi?: number; pay_card?: number }) => {
@@ -2029,11 +2142,10 @@ export const reopenDay = async (
   return result;
 };
 
-// Dynamically compute MTD and YTD if day close has not been run
+// Dynamically compute MTD and YTD from authoritative month & year reports up to businessDate
 export const computeDynamicMtdYtd = async (
   businessDate: string
 ): Promise<{ mtd_data: MtdYtdData; ytd_data: MtdYtdData } | null> => {
-  const hotelId = getCurrentHotelId();
   const settings = await getSettings();
   const totalRooms = settings.total_rooms;
   const openingBalance = settings.opening_cash_balance;
@@ -2041,54 +2153,57 @@ export const computeDynamicMtdYtd = async (
   const year = parseInt(businessDate.slice(0, 4), 10);
   const month = parseInt(businessDate.slice(5, 7), 10);
 
-  // Fetch month reports
-  const monthReports = await getDerivedReportsForMonth(year, month, totalRooms, openingBalance);
-  if (!monthReports || monthReports.length === 0) {
+  const [monthReports, yearReports] = await Promise.all([
+    getDerivedReportsForMonth(year, month, totalRooms, openingBalance),
+    getDerivedReportsForYear(year, totalRooms, openingBalance),
+  ]);
+
+  const mtdRelevant = (monthReports || []).filter((r) => r.report_date <= businessDate);
+  const ytdRelevant = (yearReports || []).filter((r) => r.report_date <= businessDate);
+  if (mtdRelevant.length === 0 && ytdRelevant.length === 0) {
     return null;
   }
 
-  // Filter reports up to businessDate
-  const relevantReports = monthReports.filter((r) => r.report_date <= businessDate);
-  if (relevantReports.length === 0) {
-    return null;
-  }
+  const mtdDaysCount = Math.max(1, parseInt(businessDate.slice(8, 10), 10) || 1);
+  const ytdDaysCount = ytdDays(new Date(businessDate + 'T00:00:00'));
 
-  // Find if there is an official mtd_ytd_store record on or before businessDate in the same month
-  const { data: storedRecords } = await supabase
-    .from('mtd_ytd_store')
-    .select('business_date, mtd_data, ytd_data')
-    .eq('hotel_id', hotelId)
-    .gte('business_date', `${businessDate.slice(0, 8)}01`)
-    .lte('business_date', businessDate)
-    .order('business_date', { ascending: false })
-    .limit(1);
+  const buildFromAgg = (reportsList: DerivedReport[], pDays: number): MtdYtdData => {
+    const agg = aggregateDerived(reportsList, totalRooms, pDays);
+    return {
+      total_rooms: totalRooms,
+      rooms_sold: agg.roomsSold,
+      complimentary: agg.complimentary,
+      day_use: agg.dayUseRoom,
+      room_revenue: agg.roomRevenue,
+      fb_revenue: agg.fbRevenue + toNum(agg.otherRevenueEntries),
+      misc_revenue: agg.miscRevenue,
+      total_revenue: agg.totalRevenue,
+      cash_collection: agg.payCash,
+      upi: agg.payUpi,
+      card: agg.payCard,
+      bank: agg.payBank,
+      ota: agg.ota,
+      corporate: agg.corp,
+      phone_booking: agg.phone,
+      expenses: agg.totalExpenses,
+      gst: agg.gstCollected,
+      electricity_units: 0,
+      arr: agg.arr,
+      occupancy: agg.occ,
+      revpar: agg.revpar,
+    };
+  };
 
-  const latestStored = storedRecords && storedRecords.length > 0 ? storedRecords[0] : null;
-
-  let currentMtd: MtdYtdData | null = latestStored ? (latestStored.mtd_data as MtdYtdData) : null;
-  let currentYtd: MtdYtdData | null = latestStored ? (latestStored.ytd_data as MtdYtdData) : null;
-  const startAfterDate = latestStored ? latestStored.business_date : '';
-
-  // Apply each day's report sequentially
-  for (const dr of relevantReports) {
-    if (startAfterDate && dr.report_date <= startAfterDate) {
-      continue;
-    }
-    const dayNum = parseInt(dr.report_date.slice(8, 10), 10);
-    const res = buildMtdYtdFromDaily(dr, currentMtd, currentYtd, totalRooms, dayNum, dayNum);
-    currentMtd = res.mtd;
-    currentYtd = res.ytd;
-  }
-
-  if (!currentMtd || !currentYtd) {
-    return null;
-  }
-
-  return { mtd_data: currentMtd, ytd_data: currentYtd };
+  return {
+    mtd_data: buildFromAgg(mtdRelevant, mtdDaysCount),
+    ytd_data: buildFromAgg(ytdRelevant, ytdDaysCount),
+  };
 };
 
-// Get MTD/YTD from store with dynamic fallback
+// Get MTD/YTD dynamically reconciled from authoritative source of truth (never stale closed snapshots alone)
 export const getMtdYtd = async (businessDate: string): Promise<{ mtd_data: MtdYtdData; ytd_data: MtdYtdData } | null> => {
+  const dynamic = await computeDynamicMtdYtd(businessDate);
+  if (dynamic) return dynamic;
   const { data, error } = await supabase
     .from('mtd_ytd_store')
     .select('mtd_data, ytd_data')
@@ -2096,8 +2211,7 @@ export const getMtdYtd = async (businessDate: string): Promise<{ mtd_data: MtdYt
     .eq('business_date', businessDate)
     .maybeSingle();
   if (error) throw error;
-  if (data && data.mtd_data) return data as { mtd_data: MtdYtdData; ytd_data: MtdYtdData };
-  return await computeDynamicMtdYtd(businessDate);
+  return data ? (data as { mtd_data: MtdYtdData; ytd_data: MtdYtdData }) : null;
 };
 
 // Get daily report snapshot

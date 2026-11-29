@@ -234,7 +234,7 @@ export const LaundryLinenScreen = ({ onBack }: LaundryLinenScreenProps) => {
             <span className="text-2xl font-black text-slate-900 tabular-nums">{data?.total_linen_stock ?? 0}</span>
             <span className="text-xs text-slate-400 font-medium">pcs</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Opening + additions − discards</p>
+          <p className="text-[11px] text-slate-400 mt-1">Opening + additions âˆ’ discards</p>
         </div>
 
         <div className="bg-white rounded-2xl border border-emerald-100 bg-gradient-to-b from-white to-emerald-50/20 p-4 shadow-card">
@@ -1395,7 +1395,7 @@ const VendorLedgerTab = ({
               className="text-xs border border-slate-200 rounded-md px-1.5 py-0.5 bg-white focus:outline-none"
               title="From Date"
             />
-            <span className="text-slate-400">→</span>
+            <span className="text-slate-400">â†’</span>
             <input
               type="date"
               value={toDate}
@@ -2377,7 +2377,7 @@ const ReceiveModal = ({
 
           <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
             <div className="text-[11px] font-semibold text-amber-900 flex items-center justify-between">
-              <span>⚠️ Damaged</span>
+              <span>⚠ï¸ Damaged</span>
               <span className="text-[10px] bg-amber-200/70 text-amber-900 px-1.5 py-0.2 rounded font-mono">₹0 Bill</span>
             </div>
             <div className="text-lg font-black text-amber-700 mt-0.5">{totalDamaged} pcs</div>
@@ -2561,7 +2561,7 @@ const ReceiveModal = ({
             <span className="text-xs text-slate-400 ml-2">({totalCleanReceived} clean returned pieces approved as billable)</span>
           </div>
           <div className="text-[11px] text-slate-500 max-w-sm">
-            🛡️ <strong>Rule:</strong> Pending pieces ({totalStillPending} pcs), damaged ({totalDamaged} pcs), and lost ({totalLost} pcs) have <strong>₹0 washing billing</strong>.
+            🛡ï¸ <strong>Rule:</strong> Pending pieces ({totalStillPending} pcs), damaged ({totalDamaged} pcs), and lost ({totalLost} pcs) have <strong>₹0 washing billing</strong>.
           </div>
         </div>
 
@@ -3030,7 +3030,7 @@ const CloseLaundryDayModal = ({
         date: selectedDate,
       });
       if (!res?.success) {
-        throw new Error(res?.message || 'Failed to dispatch WhatsApp statement via Whinta');
+        throw new Error(res?.message || 'Failed to dispatch WhatsApp statement via Meta WhatsApp');
       }
       onDayClosed();
     } catch (e: any) {

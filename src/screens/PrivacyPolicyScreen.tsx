@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+﻿import React, { useEffect } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -345,7 +345,7 @@ export const PrivacyPolicyScreen: React.FC<PrivacyPolicyScreenProps> = ({
                   <strong>Automated Technical Collection:</strong> Session management headers, system cookies, and security telemetry captured automatically during platform use to maintain authentication state.
                 </li>
                 <li>
-                  <strong>Messaging Webhooks:</strong> Webhook delivery receipts received from the Meta WhatsApp Cloud API / Whinta platform to confirm that transactional booking slips were successfully delivered.
+                  <strong>Messaging Webhooks:</strong> Webhook delivery receipts received from the Meta WhatsApp Cloud API platform to confirm that transactional booking slips were successfully delivered.
                 </li>
               </ul>
             </section>
@@ -425,7 +425,7 @@ export const PrivacyPolicyScreen: React.FC<PrivacyPolicyScreenProps> = ({
                 </h2>
               </div>
               <p className="mb-3">
-                HotelMantri integrates with <strong>Meta Platforms, Inc.</strong> technologies, including the <strong>WhatsApp Business Cloud API</strong> (operated in conjunction with certified Business Solution Provider Whinta).
+                HotelMantri integrates with <strong>Meta Platforms, Inc.</strong> technologies, including the <strong>WhatsApp Business Cloud API</strong>.
               </p>
               
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 my-4 space-y-2 text-xs sm:text-sm text-emerald-950">
@@ -497,7 +497,7 @@ export const PrivacyPolicyScreen: React.FC<PrivacyPolicyScreenProps> = ({
                       <td className="p-3">Order IDs, payment amounts, customer contact tokens.</td>
                     </tr>
                     <tr>
-                      <td className="p-3 font-semibold text-slate-900">Meta Platforms Inc. / Whinta</td>
+                      <td className="p-3 font-semibold text-slate-900">Meta Platforms, Inc.</td>
                       <td className="p-3">WhatsApp Business Cloud API Messaging Gateway</td>
                       <td className="p-3">Mobile numbers, pre-approved utility notification templates.</td>
                     </tr>
@@ -648,7 +648,7 @@ export const PrivacyPolicyScreen: React.FC<PrivacyPolicyScreenProps> = ({
                   href="/data-deletion"
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap"
                 >
-                  Go to Data Deletion Page →
+                  Go to Data Deletion Page â†’
                 </a>
               </div>
               <p className="text-xs sm:text-sm text-slate-600">

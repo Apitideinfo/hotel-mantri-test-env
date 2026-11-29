@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ChevronLeft, ChevronRight, Calendar, RefreshCw,
+  ChevronLeft, ChevronRight, ChevronDown, Calendar, RefreshCw,
   LayoutGrid, CalendarDays, ArrowLeft, Sparkles, Activity,
   Plus, LogIn, LogOut, Sliders, FileText, Wallet,
   ArrowRightLeft, CalendarPlus, X, User, Search, RotateCcw,
@@ -127,14 +127,14 @@ export const OperationsHeader: React.FC<OperationsHeaderProps> = ({
   const balance = Math.max(0, total - advance);
 
   return (
-    <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-0 z-20 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
-      <div className="w-full px-3 sm:px-6 py-2.5 space-y-2.5">
+    <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/90 sticky top-0 z-20 shadow-[0_2px_12px_rgba(0,0,0,0.03)] overflow-x-hidden">
+      <div className="w-full px-3 sm:px-6 py-2.5 space-y-2.5 max-w-full">
         
-        {/* ── TIER 1: Property Identity & Primary Operational Actions (Left & Right Balanced) ── */}
-        <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+        {/* ── TIER 1: Property Identity & Primary Operational Actions (Responsive wrap at 1366px/1440px, never clipped) ── */}
+        <div className="flex items-center justify-between gap-2.5 flex-wrap xl:flex-nowrap">
           
           {/* Left: Back Arrow + Property Identity */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={onBack}
               className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-xl text-slate-500 hover:text-slate-900 transition-all active:scale-95 cursor-pointer border border-transparent hover:border-slate-200 shrink-0"
@@ -166,8 +166,8 @@ export const OperationsHeader: React.FC<OperationsHeaderProps> = ({
             </div>
           </div>
 
-          {/* Right: Primary Action Buttons (Series CTAs - Never Cut Off) */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
+          {/* Right: Primary Action Buttons (Never Cut Off on 1366x768 / 1440x900) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end min-w-0">
             {/* New Reservation CTA */}
             <button
               type="button"
@@ -347,10 +347,10 @@ export const OperationsHeader: React.FC<OperationsHeaderProps> = ({
           <div className="space-y-2 pt-1 border-t border-slate-100">
             
             {/* ── TIER 2: Timeline Navigation (Left) & Quick Search (Right) ── */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               
               {/* Left: View Switcher & Timeline Date Navigator */}
-              <div className="flex items-center flex-wrap sm:flex-nowrap gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2 min-w-0">
                 {/* Day / Week Switcher */}
                 <div className="flex items-center bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 shadow-2xs shrink-0">
                   <button
@@ -451,7 +451,7 @@ export const OperationsHeader: React.FC<OperationsHeaderProps> = ({
               </div>
 
               {/* Right: Quick Search Input */}
-              <div className="relative w-full sm:w-72 md:w-80 lg:w-96 shrink-0">
+              <div className="relative w-full lg:w-64 xl:w-80 min-w-0 shrink">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
                 <input
                   type="text"
@@ -476,118 +476,85 @@ export const OperationsHeader: React.FC<OperationsHeaderProps> = ({
             {/* ── TIER 3: Dedicated Filter Deck Ribbon (100% Visibility, Zero Overlap) ── */}
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 flex-wrap">
               
-              {/* Left: Filter Pills Group */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 flex-wrap min-w-0">
+              {/* Left: Filter Pills Group (uniform single custom ChevronDown arrow per select) */}
+              <div className="flex items-center gap-2 pb-1 sm:pb-0 flex-wrap min-w-0">
                 <div className="flex items-center gap-1.5 text-slate-400 text-xs font-bold shrink-0 mr-1">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
                   <span className="text-slate-600">Filters:</span>
                 </div>
 
-                {/* Room Category */}
-                <div className="relative shrink-0 min-w-[130px]">
-                  <select
-                    value={filterCategory}
-                    onChange={(e) => onCategoryChange(e.target.value)}
-                    className={`w-full text-xs font-bold border rounded-xl px-3 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
-                      filterCategory
-                        ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200/90 text-slate-700'
-                    }`}
-                  >
-                    <option value="">All Categories</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.name}>{c.name}</option>
-                    ))}
-                  </select>
-                  <div className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[9px]">
-                    ▼
+                {[
+                  {
+                    key: 'category',
+                    minW: 'min-w-[130px]',
+                    value: filterCategory,
+                    onChange: onCategoryChange,
+                    placeholder: 'All Categories',
+                    options: categories.map((c) => ({ value: c.name, label: c.name })),
+                  },
+                  {
+                    key: 'floor',
+                    minW: 'min-w-[115px]',
+                    value: filterFloor,
+                    onChange: onFloorChange,
+                    placeholder: 'All Floors',
+                    options: floors.map((f) => ({
+                      value: f,
+                      label: /floor/i.test(f) ? f : /^g(round)?$/i.test(f.trim()) ? 'Ground Floor' : `Floor ${f.replace(/^f/i, '')}`,
+                    })),
+                  },
+                  {
+                    key: 'source',
+                    minW: 'min-w-[125px]',
+                    value: filterSource,
+                    onChange: onSourceChange,
+                    placeholder: 'All Sources',
+                    options: SOURCE_CATEGORIES.map((s) => ({ value: s, label: s })),
+                  },
+                  {
+                    key: 'status',
+                    minW: 'min-w-[130px]',
+                    value: filterStatus,
+                    onChange: onStatusChange,
+                    placeholder: 'All Statuses',
+                    options: [
+                      { value: 'confirmed', label: 'Confirmed' },
+                      { value: 'checked_in', label: 'Checked In' },
+                      { value: 'occupied', label: 'Occupied' },
+                      { value: 'complimentary', label: 'Complimentary' },
+                      { value: 'checked_out', label: 'Checked Out' },
+                    ],
+                  },
+                  {
+                    key: 'payment',
+                    minW: 'min-w-[120px]',
+                    value: filterPayment,
+                    onChange: onPaymentChange,
+                    placeholder: 'All Payment',
+                    options: [
+                      { value: 'paid', label: 'Paid / Advance' },
+                      { value: 'unpaid', label: 'Unpaid / Due' },
+                    ],
+                  },
+                ].map((flt) => (
+                  <div key={flt.key} className={`relative shrink-0 ${flt.minW}`}>
+                    <select
+                      value={flt.value}
+                      onChange={(e) => flt.onChange(e.target.value)}
+                      className={`w-full text-xs font-bold border rounded-xl pl-3 pr-7 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none ${
+                        flt.value
+                          ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
+                          : 'border-slate-200/90 text-slate-700'
+                      }`}
+                    >
+                      <option value="">{flt.placeholder}</option>
+                      {flt.options.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
                   </div>
-                </div>
-
-                {/* Floor */}
-                <div className="relative shrink-0 min-w-[110px]">
-                  <select
-                    value={filterFloor}
-                    onChange={(e) => onFloorChange(e.target.value)}
-                    className={`w-full text-xs font-bold border rounded-xl px-3 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
-                      filterFloor
-                        ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200/90 text-slate-700'
-                    }`}
-                  >
-                    <option value="">All Floors</option>
-                    {floors.map((f) => (
-                      <option key={f} value={f}>Floor {f}</option>
-                    ))}
-                  </select>
-                  <div className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[9px]">
-                    ▼
-                  </div>
-                </div>
-
-                {/* Booking Source */}
-                <div className="relative shrink-0 min-w-[125px]">
-                  <select
-                    value={filterSource}
-                    onChange={(e) => onSourceChange(e.target.value)}
-                    className={`w-full text-xs font-bold border rounded-xl px-3 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
-                      filterSource
-                        ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200/90 text-slate-700'
-                    }`}
-                  >
-                    <option value="">All Sources</option>
-                    {SOURCE_CATEGORIES.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                  <div className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[9px]">
-                    ▼
-                  </div>
-                </div>
-
-                {/* Reservation Status */}
-                <div className="relative shrink-0 min-w-[130px]">
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => onStatusChange(e.target.value)}
-                    className={`w-full text-xs font-bold border rounded-xl px-3 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
-                      filterStatus
-                        ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200/90 text-slate-700'
-                    }`}
-                  >
-                    <option value="">All Statuses</option>
-                    <option value="confirmed">Confirmed</option>
-                    <option value="checked_in">Checked In</option>
-                    <option value="occupied">Occupied</option>
-                    <option value="complimentary">Complimentary</option>
-                    <option value="checked_out">Checked Out</option>
-                  </select>
-                  <div className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[9px]">
-                    ▼
-                  </div>
-                </div>
-
-                {/* Payment Status */}
-                <div className="relative shrink-0 min-w-[120px]">
-                  <select
-                    value={filterPayment}
-                    onChange={(e) => onPaymentChange(e.target.value)}
-                    className={`w-full text-xs font-bold border rounded-xl px-3 py-1.5 bg-white hover:bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500 transition-all cursor-pointer shadow-2xs appearance-none pr-7 ${
-                      filterPayment
-                        ? 'border-indigo-500 text-indigo-900 bg-indigo-50/80 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200/90 text-slate-700'
-                    }`}
-                  >
-                    <option value="">All Payment</option>
-                    <option value="paid">Paid / Advance</option>
-                    <option value="unpaid">Unpaid / Due</option>
-                  </select>
-                  <div className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[9px]">
-                    ▼
-                  </div>
-                </div>
+                ))}
               </div>
 
               {/* Right: Active Status & Reset Button */}

@@ -29,6 +29,28 @@ const router = express.Router();
 router.use(checkAuth);
 
 /**
+ * Guards against automatically moving an Out Of Order room into Available/Clean/Cleaning states.
+ */
+const assertRoomNotOutOfOrder = async (hotelId, roomNo) => {
+  const { data: room } = await supabaseServiceRole
+    .from('rooms')
+    .select('housekeeping_status, room_status')
+    .eq('hotel_id', hotelId)
+    .eq('room_no', roomNo)
+    .maybeSingle();
+
+  const hk = String(room?.housekeeping_status || '').toLowerCase();
+  const st = String(room?.room_status || '').toLowerCase();
+  if (hk === 'out of order' || st === 'out of order') {
+    return {
+      blocked: true,
+      message: `Room ${roomNo} is marked Out Of Order and cannot transition automatically to available/cleaning status.`,
+    };
+  }
+  return { blocked: false };
+};
+
+/**
  * Helper to compute effective user-facing housekeeping status
  * based on rooms table (Vacant Clean, Vacant Dirty, Inspection, Occupied, Out Of Order, Blocked)
  * and housekeeping_assignments table (pending, in_progress, completed).
@@ -131,7 +153,7 @@ router.get('/rooms', async (req, res) => {
     });
   } catch (err) {
     console.error(`[${requestId}] GET /api/housekeeping/rooms exception:`, err);
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Server error loading rooms.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Server error loading rooms.' });
   }
 });
 
@@ -149,6 +171,10 @@ router.post('/start-cleaning', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const updatePayload = {
@@ -216,7 +242,7 @@ router.post('/start-cleaning', async (req, res) => {
     });
   } catch (err) {
     console.error(`[${requestId}] start-cleaning error:`, err);
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Failed to start cleaning.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to start cleaning.' });
   }
 });
 
@@ -234,6 +260,10 @@ router.post('/complete-cleaning', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     // Sets db status to 'Inspection' (allowed by database check constraint)
@@ -278,7 +308,7 @@ router.post('/complete-cleaning', async (req, res) => {
     });
   } catch (err) {
     console.error(`[${requestId}] complete-cleaning error:`, err);
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Failed to complete cleaning.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to complete cleaning.' });
   }
 });
 
@@ -296,6 +326,10 @@ router.post('/send-for-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error } = await supabaseServiceRole
@@ -317,7 +351,7 @@ router.post('/send-for-inspection', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to submit room inspection.' });
   }
 });
 
@@ -341,8 +375,7 @@ router.post('/approve-inspection', async (req, res) => {
       userRole === 'hotel_admin' ||
       userRole === 'owner' ||
       userRole === 'manager' ||
-      req.auth?.permissions?.canApproveInspection ||
-      req.user?.user_metadata?.can_approve_inspection
+      Boolean(req.auth?.permissions?.canApproveInspection)
     );
 
     if (!canApprove) {
@@ -356,6 +389,10 @@ router.post('/approve-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error: roomErr } = await supabaseServiceRole
@@ -399,7 +436,7 @@ router.post('/approve-inspection', async (req, res) => {
     });
   } catch (err) {
     console.error(`[${requestId}] approve-inspection error:`, err);
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Failed to approve room inspection.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to approve room inspection.' });
   }
 });
 
@@ -417,6 +454,10 @@ router.post('/reject-inspection', async (req, res) => {
     }
 
     await ensureAuth();
+    const oooCheck = await assertRoomNotOutOfOrder(hotelId, roomNo);
+    if (oooCheck.blocked) {
+      return res.status(409).json({ success: false, error: 'OUT_OF_ORDER_PROTECTED', code: 'OUT_OF_ORDER_PROTECTED', message: oooCheck.message, requestId });
+    }
     const nowIso = new Date().toISOString();
 
     const { error: roomErr } = await supabaseServiceRole
@@ -468,7 +509,7 @@ router.post('/reject-inspection', async (req, res) => {
     });
   } catch (err) {
     console.error(`[${requestId}] reject-inspection error:`, err);
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Failed to reject inspection.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to reject inspection.' });
   }
 });
 
@@ -505,7 +546,7 @@ router.post('/priority', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to update priority.' });
   }
 });
 
@@ -542,7 +583,7 @@ router.post('/note', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to update note.' });
   }
 });
 
@@ -586,7 +627,7 @@ router.post('/maintenance', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message || 'Failed to report maintenance issue.' });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to report maintenance issue.' });
   }
 });
 
@@ -615,7 +656,7 @@ router.get('/maintenance', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to update maintenance issue.' });
   }
 });
 
@@ -644,7 +685,7 @@ router.get('/staff', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to fetch staff.' });
   }
 });
 
@@ -700,7 +741,7 @@ router.post('/assign', async (req, res) => {
       requestId,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err?.message });
+    return res.status(500).json({ success: false, error: 'SERVER_ERROR', message: 'Failed to assign staff.' });
   }
 });
 

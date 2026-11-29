@@ -530,8 +530,10 @@ export interface DerivedReport {
   finance_expenses: number;
   finance_expense_by_category: { category: string; amount: number }[];
   cash_expenses?: number;
-  // Other Revenue entries (from daily_revenue_entries table)
+  // Other Revenue entries (from daily_revenue_entries table & POS collections)
   other_revenue_entries: number;
+  other_cash_revenue_entries?: number;
+  pos_revenue?: number;
   other_revenue_by_category: { category: string; amount: number }[];
   // Day status
   day_status: 'open' | 'closed' | 'reopened';

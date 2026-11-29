@@ -1,12 +1,50 @@
 import { supabase } from './supabase';
 import { getCurrentHotelId } from './api';
 import { queryClient, queryKeys, STALE_TIMES } from './queryClient';
-import type { Guest, GuestPreferences, GuestNote, GuestDocument, GuestStay,
+import type {
+  Guest, GuestPreferences, GuestNote, GuestDocument, GuestStay,
   CorporateProfile, TravelAgent, LoyaltyTransaction, GuestStats, GuestInsights,
-  LoyaltyLevel, DuplicateCheckResult } from './types-crm';
+  LoyaltyLevel, DuplicateCheckResult
+} from './types-crm';
 import { LOYALTY_THRESHOLDS, LOYALTY_POINTS_PER_RUPEE, LOYALTY_POINTS_PER_NIGHT } from './types-crm';
 
 // ── Guests ──
+
+export const normalizeGuestRecord = (g: Partial<Guest> | null | undefined): Guest => {
+  const validLoyaltyLevels: readonly LoyaltyLevel[] = ['Silver', 'Gold', 'Platinum', 'Diamond'];
+  const rawLevel = g?.loyalty_level;
+  const loyaltyLevel: LoyaltyLevel =
+    rawLevel && validLoyaltyLevels.includes(rawLevel) ? rawLevel : 'Silver';
+  return {
+    id: String(g?.id || ''),
+    hotel_id: String(g?.hotel_id || ''),
+    name: typeof g?.name === 'string' ? g.name : '',
+    mobile: typeof g?.mobile === 'string' ? g.mobile : '',
+    email: typeof g?.email === 'string' ? g.email : '',
+    address: typeof g?.address === 'string' ? g.address : '',
+    nationality: typeof g?.nationality === 'string' ? g.nationality : 'Indian',
+    id_proof_type: typeof g?.id_proof_type === 'string' ? g.id_proof_type : '',
+    id_proof_number: typeof g?.id_proof_number === 'string' ? g.id_proof_number : '',
+    gst_number: typeof g?.gst_number === 'string' ? g.gst_number : '',
+    company_name: typeof g?.company_name === 'string' ? g.company_name : '',
+    photo_url: typeof g?.photo_url === 'string' ? g.photo_url : '',
+    vip_type: (g?.vip_type as Guest['vip_type']) || '',
+    loyalty_level: loyaltyLevel,
+    loyalty_points: Number.isFinite(Number(g?.loyalty_points)) ? Number(g?.loyalty_points) : 0,
+    date_of_birth: g?.date_of_birth ?? null,
+    anniversary: g?.anniversary ?? null,
+    notes: typeof g?.notes === 'string' ? g.notes : '',
+    tags: Array.isArray(g?.tags) ? g.tags.filter((t): t is string => typeof t === 'string') : [],
+    created_at: String(g?.created_at || ''),
+    updated_at: String(g?.updated_at || ''),
+  };
+};
+
+export const sanitizeGuestSearchFilter = (raw: string | null | undefined): string =>
+  String(raw ?? '')
+    .replace(/[,()*\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export const getGuests = async (): Promise<Guest[]> => {
   const hotelId = getCurrentHotelId();
@@ -20,29 +58,33 @@ export const getGuests = async (): Promise<Guest[]> => {
         .eq('hotel_id', hotelId)
         .order('updated_at', { ascending: false });
       if (error) throw error;
-      return (data as Guest[]) ?? [];
+      return ((data as Guest[]) ?? []).map((g) => normalizeGuestRecord(g));
     },
     staleTime: STALE_TIMES.STATIC_REF,
   });
 };
 
 export const getGuestById = async (id: string): Promise<Guest | null> => {
+  const hotelId = getCurrentHotelId();
+  if (!hotelId || !id) return null;
   const { data, error } = await supabase
     .from('guests')
     .select('*')
+    .eq('hotel_id', hotelId)
     .eq('id', id)
     .maybeSingle();
   if (error) throw error;
-  return data as Guest | null;
+  return data ? normalizeGuestRecord(data as Guest) : null;
 };
 
 export const searchGuests = async (query: string): Promise<Guest[]> => {
   const hotelId = getCurrentHotelId();
-  const q = query.trim();
+  if (!hotelId) return [];
+  const q = sanitizeGuestSearchFilter(query);
   if (!q) return getGuests();
   const { data, error } = await supabase
     .from('guests')
-    .select('id,hotel_id,name,mobile,email,address,gst_number,company_name,vip_type,updated_at')
+    .select('*')
     .eq('hotel_id', hotelId)
     .or(`name.ilike.%${q}%,mobile.ilike.%${q}%,email.ilike.%${q}%,company_name.ilike.%${q}%,gst_number.ilike.%${q}%`)
     .order('updated_at', { ascending: false })
@@ -51,7 +93,8 @@ export const searchGuests = async (query: string): Promise<Guest[]> => {
     console.warn('[searchGuests] Query failed:', error.message);
     return [];
   }
-  return (data as unknown as Guest[]) ?? [];
+  const rawList = (data as unknown as Guest[]) ?? [];
+  return rawList.map((g) => normalizeGuestRecord(g));
 };
 
 export const saveGuest = async (guest: Partial<Guest>, id?: string): Promise<Guest> => {

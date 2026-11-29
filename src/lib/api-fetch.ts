@@ -83,12 +83,21 @@ export const apiFetch = async (
 
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let response: Response;
+  const timeoutMs = options.signal ? undefined : 15000;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = timeoutMs ? setTimeout(() => controller?.abort(), timeoutMs) : null;
   try {
-    response = await fetch(url, { ...options, headers });
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal || controller?.signal,
+    });
   } catch (error: any) {
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isTimeout = error.name === 'AbortError' || error.message?.includes('aborted');
     const isNetworkError =
       isOffline ||
+      isTimeout ||
       error.message?.includes('Failed to fetch') ||
       error.message?.includes('NetworkError') ||
       error.message?.includes('Load failed') ||
@@ -96,16 +105,20 @@ export const apiFetch = async (
 
     throw {
       success: false,
-      error: isOffline ? 'INTERNET_DISCONNECTED' : 'NETWORK_ERROR',
-      code: isOffline ? 'ERR_INTERNET_DISCONNECTED' : 'ERR_NETWORK_FAILURE',
+      error: isOffline ? 'INTERNET_DISCONNECTED' : isTimeout ? 'TIMEOUT_ERROR' : 'NETWORK_ERROR',
+      code: isOffline ? 'ERR_INTERNET_DISCONNECTED' : isTimeout ? 'ERR_REQUEST_TIMEOUT' : 'ERR_NETWORK_FAILURE',
       stage: 'network',
       message: isOffline
         ? 'No internet connection. Please check your network and try again.'
+        : isTimeout
+        ? 'The request took too long to respond (timeout). Please try again.'
         : isNetworkError
         ? 'Unable to reach the server. Please check your internet connection and verify that the backend is reachable.'
         : error.message || 'A network error occurred.',
       status: 0
     } as ApiError;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   const ttfb = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;

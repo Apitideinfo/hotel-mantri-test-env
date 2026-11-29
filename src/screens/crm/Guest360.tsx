@@ -152,8 +152,11 @@ export const Guest360 = ({ guestId, onBack }: Guest360Props) => {
     return <div className="p-4 text-center text-slate-400">Guest not found.</div>;
   }
 
-  const vipBadge = guest.vip_type ? VIP_BADGE_COLORS[guest.vip_type] : '';
-  const loyaltyColor = LOYALTY_COLORS[guest.loyalty_level];
+  const safeName = typeof guest.name === 'string' && guest.name.trim() ? guest.name.trim() : 'Unknown Guest';
+  const safeLoyaltyLevel = (guest.loyalty_level && LOYALTY_COLORS[guest.loyalty_level] ? guest.loyalty_level : 'Silver') as keyof typeof LOYALTY_COLORS;
+  const safeLoyaltyPoints = Number.isFinite(Number(guest.loyalty_points)) ? Number(guest.loyalty_points) : 0;
+  const vipBadge = guest.vip_type ? (VIP_BADGE_COLORS[guest.vip_type] || '') : '';
+  const loyaltyColor = LOYALTY_COLORS[safeLoyaltyLevel] || 'bg-slate-100 text-slate-700';
 
   return (
     <div className="space-y-4">
@@ -165,21 +168,21 @@ export const Guest360 = ({ guestId, onBack }: Guest360Props) => {
           </button>
           <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center text-white text-xl font-bold shrink-0">
             {guest.photo_url ? (
-              <img src={guest.photo_url} alt={guest.name} className="w-14 h-14 rounded-full object-cover" />
+              <img src={guest.photo_url} alt={safeName} className="w-14 h-14 rounded-full object-cover" />
             ) : (
-              guest.name.charAt(0).toUpperCase() || '?'
+              safeName.charAt(0).toUpperCase() || '?'
             )}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl font-bold text-white">{guest.name || 'Unknown Guest'}</h1>
+              <h1 className="text-xl font-bold text-white">{safeName}</h1>
               {guest.vip_type && (
                 <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${vipBadge}`}>
                   {guest.vip_type}
                 </span>
               )}
               <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${loyaltyColor}`}>
-                {guest.loyalty_level} · {guest.loyalty_points} pts
+                {safeLoyaltyLevel} · {safeLoyaltyPoints} pts
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs text-brand-navy-200 mt-1 flex-wrap">
@@ -202,7 +205,7 @@ export const Guest360 = ({ guestId, onBack }: Guest360Props) => {
         </div>
 
         {/* Tags */}
-        {guest.tags.length > 0 && (
+        {Array.isArray(guest.tags) && guest.tags.length > 0 && (
           <div className="px-5 py-2 border-b border-slate-100 flex items-center gap-1.5 flex-wrap">
             <Tag className="w-3 h-3 text-slate-400" />
             {guest.tags.map((t) => (
@@ -494,18 +497,26 @@ export const Guest360 = ({ guestId, onBack }: Guest360Props) => {
               </button>
             </div>
             {/* Progress to next level */}
-            {guest.loyalty_level !== 'Diamond' && (
-              <div className="mt-3">
-                <div className="flex justify-between text-[10px] text-brand-navy-200 mb-1">
-                  <span>{guest.loyalty_level}</span>
-                  <span>{Object.entries(LOYALTY_THRESHOLDS).find(([level]) => LOYALTY_LEVELS.indexOf(level as typeof guest.loyalty_level) > LOYALTY_LEVELS.indexOf(guest.loyalty_level))?.[0] ?? 'Diamond'}</span>
+            {safeLoyaltyLevel !== 'Diamond' && (() => {
+              const nextEntry = Object.entries(LOYALTY_THRESHOLDS).find(([level]) =>
+                LOYALTY_LEVELS.indexOf(level as typeof safeLoyaltyLevel) > LOYALTY_LEVELS.indexOf(safeLoyaltyLevel)
+              );
+              const nextLabel = nextEntry?.[0] ?? 'Diamond';
+              const nextThreshold = Number(nextEntry?.[1] ?? 0);
+              const pct = nextThreshold > 0 ? Math.min(100, Math.max(0, (safeLoyaltyPoints / nextThreshold) * 100)) : 100;
+              return (
+                <div className="mt-3">
+                  <div className="flex justify-between text-[10px] text-brand-navy-200 mb-1">
+                    <span>{safeLoyaltyLevel}</span>
+                    <span>{nextLabel}</span>
+                  </div>
+                  <div className="h-2 bg-white/20 rounded-full overflow-hidden">
+                    <div className="h-full bg-brand-gold-400 rounded-full transition-all"
+                      style={{ width: `${pct}%` }} />
+                  </div>
                 </div>
-                <div className="h-2 bg-white/20 rounded-full overflow-hidden">
-                  <div className="h-full bg-brand-gold-400 rounded-full transition-all"
-                    style={{ width: `${Math.min(100, (guest.loyalty_points / (Object.entries(LOYALTY_THRESHOLDS).find(([level]) => LOYALTY_LEVELS.indexOf(level as typeof guest.loyalty_level) > LOYALTY_LEVELS.indexOf(guest.loyalty_level))?.[1] ?? guest.loyalty_points)) * 100)}%` }} />
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Redeem box */}

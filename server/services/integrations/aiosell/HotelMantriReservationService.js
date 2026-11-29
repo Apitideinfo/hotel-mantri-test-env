@@ -32,7 +32,10 @@ export const findAvailablePhysicalRoom = async (hotelId, roomCategoryId, checkIn
     }
 
     const nonAssignable = new Set(['blocked', 'maintenance', 'out of service', 'out of order']);
-    const eligibleRooms = physicalRooms.filter(r => !nonAssignable.has(String(r.room_status || '').toLowerCase()));
+    const eligibleRooms = physicalRooms.filter(r =>
+      !nonAssignable.has(String(r.room_status || '').toLowerCase()) &&
+      !nonAssignable.has(String(r.housekeeping_status || '').toLowerCase())
+    );
 
     const excludeSet = excludeRoomIds instanceof Set ? excludeRoomIds : new Set(Array.isArray(excludeRoomIds) ? excludeRoomIds : []);
 

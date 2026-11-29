@@ -148,7 +148,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
         setDocData(res);
         // Priority order for email pre-fill:
         // 1. Guest contact email from reservation (authoritative — what was entered at booking)
-        // 2. Recipient email resolved by the server (may differ for OTA → hotel owner)
+        // 2. Recipient email resolved by the server (may differ for OTA â†’ hotel owner)
         // 3. Owner contact email (OTA fallback)
         const resolvedEmail =
           res.guestContact?.email?.trim() ||
@@ -313,7 +313,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
     }
   };
 
-  // ── Send WhatsApp via Whinta ──
+  // ── Send WhatsApp via WhatsApp ──
   const handleSendWhatsApp = async () => {
     setActing(true);
     setActionError(null);
@@ -327,15 +327,15 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
       });
 
       if (res.success) {
-        setActionSuccess('WhatsApp confirmation dispatched successfully via Whinta.');
+        setActionSuccess('WhatsApp confirmation dispatched successfully via WhatsApp.');
         setShowPhoneInput(false);
         await fetchConfirmationInfo();
         onUpdated?.();
       } else {
-        setActionError(res.message || 'Whinta WhatsApp delivery unavailable.');
+        setActionError(res.message || 'WhatsApp delivery unavailable.');
       }
     } catch (err: any) {
-      setActionError(err?.message || 'Whinta WhatsApp delivery unavailable.');
+      setActionError(err?.message || 'WhatsApp delivery unavailable.');
     } finally {
       setActing(false);
       setTimeout(() => setActionSuccess(null), 5000);
@@ -543,7 +543,12 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
                 )}
               </div>
               <span className="mt-1 text-[10px] text-slate-400 truncate">
-                {reservation.guest_phone || docData?.ownerContact?.phone ? `+${reservation.guest_phone || docData?.ownerContact?.phone}` : 'No Phone'}
+                {(() => {
+                  const rawPhone = reservation.guest_phone || docData?.ownerContact?.phone || '';
+                  if (!rawPhone) return 'No Phone';
+                  const trimmed = String(rawPhone).trim().replace(/^\++/, '+');
+                  return trimmed.startsWith('+') ? trimmed : `+${trimmed}`;
+                })()}
               </span>
             </div>
           </div>
@@ -588,9 +593,9 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase font-bold">Total / Balance</span>
                 <span className="font-semibold text-brand-700">
-                  ₹{Math.round(totalStayAmount).toLocaleString('en-IN')}
+                  ₹{Math.round(Number.isFinite(Number(totalStayAmount)) ? Number(totalStayAmount) : 0).toLocaleString('en-IN')}
                   {totalBalanceDue > 0 && (
-                    <span className="text-xs text-amber-600 font-bold block">Due: ₹{Math.round(totalBalanceDue).toLocaleString('en-IN')}</span>
+                    <span className="text-xs text-amber-600 font-bold block">Due: ₹{Math.round(Number.isFinite(Number(totalBalanceDue)) ? Number(totalBalanceDue) : 0).toLocaleString('en-IN')}</span>
                   )}
                 </span>
               </div>
@@ -616,9 +621,9 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
                       </div>
                       <div className="text-right">
                         <span className="font-extrabold text-slate-900 block">
-                          ₹{Math.round(r.invoice_total || (r.rate * (r.nights || 1))).toLocaleString('en-IN')}
+                          ₹{Math.round(Number(r.invoice_total || ((Number(r.rate) || 0) * (Number(r.nights) || 1))) || 0).toLocaleString('en-IN')}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-medium">₹{Math.round(r.rate)}/nt</span>
+                        <span className="text-[10px] text-slate-400 font-medium">₹{Math.round(Number(r.rate) || 0)}/nt</span>
                       </div>
                     </div>
                   ))}
@@ -678,7 +683,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
                   className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-50 transition"
                 >
                   {acting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                  Dispatch via Whinta
+                  Dispatch via WhatsApp
                 </button>
               </div>
             </div>
@@ -728,11 +733,11 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
             <button
               onClick={() => setShowPhoneInput(!showPhoneInput)}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-              title="Send WhatsApp confirmation via Whinta"
+              title="Send WhatsApp confirmation via WhatsApp"
             >
               <MessageCircle className="w-4 h-4" />
               <span>
-                {whatsappStatus === 'SENT' ? 'Resend WhatsApp (Whinta)' : whatsappStatus === 'FAILED' ? 'Retry WhatsApp (Whinta)' : 'Send WhatsApp (Whinta)'}
+                {whatsappStatus === 'SENT' ? 'Resend WhatsApp' : whatsappStatus === 'FAILED' ? 'Retry WhatsApp' : 'Send WhatsApp'}
               </span>
             </button>
 
