@@ -1,12 +1,12 @@
 /**
- * Hotel Mantri — Notification Routes
+ * Hotel Mantri â€” Notification Routes
  *
  * Routes:
- *   POST /api/notifications/invoice/email     — Send invoice PDF via email to guest
- *   POST /api/notifications/invoice/whatsapp  — Generate WhatsApp share URL for invoice
- *   GET  /api/notifications/smtp/verify       — Test SMTP connection
- *   GET  /api/notifications/outbox            — List outbox records (admin diagnostics)
- *   POST /api/notifications/retry             — Retry failed notifications
+ *   POST /api/notifications/invoice/email     â€” Send invoice PDF via email to guest
+ *   POST /api/notifications/invoice/whatsapp  â€” Generate WhatsApp share URL for invoice
+ *   GET  /api/notifications/smtp/verify       â€” Test SMTP connection
+ *   GET  /api/notifications/outbox            â€” List outbox records (admin diagnostics)
+ *   POST /api/notifications/retry             â€” Retry failed notifications
  *
  * SECURITY:
  *   - All invoice/outbox routes require hotel authentication
@@ -66,7 +66,7 @@ import {
 const router = express.Router();
 const supabase = supabaseServiceRole;
 
-// ─── Helper: Safe Supabase fetch ──────────────────────────────────────────────
+// â”€â”€â”€ Helper: Safe Supabase fetch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const fetchInvoiceWithDetails = async (invoiceId, hotelId) => {
   const { data: invoice, error } = await supabase
@@ -103,15 +103,15 @@ router.use((req, res, next) => {
   });
 });
 
-// ─── POST /api/notifications/invoice/email ────────────────────────────────────
+// â”€â”€â”€ POST /api/notifications/invoice/email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Send invoice via email with PDF attachment to the guest.
  *
  * Body:
- *   invoiceId: string  — Invoice UUID
- *   pdfBase64: string  — Base64-encoded PDF bytes from jsPDF (frontend generates it)
- *   filename: string   — e.g. "Hotel-Mantri-Invoice-INV-001.pdf"
+ *   invoiceId: string  â€” Invoice UUID
+ *   pdfBase64: string  â€” Base64-encoded PDF bytes from jsPDF (frontend generates it)
+ *   filename: string   â€” e.g. "Hotel-Mantri-Invoice-INV-001.pdf"
  *
  * Response:
  *   { success: true, messageId }
@@ -241,14 +241,14 @@ router.post('/invoice/email', requireHotelAccess, async (req, res) => {
   }
 });
 
-// ─── POST /api/notifications/invoice/whatsapp ─────────────────────────────────
+// â”€â”€â”€ POST /api/notifications/invoice/whatsapp â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Generate a WhatsApp share URL for an invoice.
  *
  * Body:
  *   invoiceId: string
- *   phoneNumber: string — Guest phone number (e.g. "919876543210")
+ *   phoneNumber: string â€” Guest phone number (e.g. "919876543210")
  *   invoiceNumber: string
  *   totalAmount: number
  *   balanceDue: number
@@ -296,8 +296,8 @@ router.post('/invoice/whatsapp', requireHotelAccess, async (req, res) => {
     }
 
     // 3. Build WhatsApp message text
-    const totalAmt = `₹${Number(invoice.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
-    const balanceAmt = `₹${Number(invoice.balance_due || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+    const totalAmt = `â‚¹${Number(invoice.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+    const balanceAmt = `â‚¹${Number(invoice.balance_due || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
     const waText = [
       `*${hotelName}*`,
       `Invoice: *${invoiceNumber}*`,
@@ -305,7 +305,7 @@ router.post('/invoice/whatsapp', requireHotelAccess, async (req, res) => {
       `Balance Due: *${balanceAmt}*`,
       invoice.due_date ? `Due Date: ${invoice.due_date}` : null,
       '',
-      'Thank you for your stay! 🙏',
+      'Thank you for your stay! ðŸ™',
     ].filter(line => line !== null).join('\n');
 
     const whatsappUrl = buildWhatsAppDirectUrl(rawPhone, waText);
@@ -332,7 +332,7 @@ router.post('/invoice/whatsapp', requireHotelAccess, async (req, res) => {
   }
 });
 
-// ─── GET /api/notifications/smtp/verify ──────────────────────────────────────
+// â”€â”€â”€ GET /api/notifications/smtp/verify â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Verify SMTP connection. Returns configuration status WITHOUT credentials.
@@ -365,7 +365,7 @@ router.get('/smtp/verify', requireHotelAccess, async (req, res) => {
   });
 });
 
-// ─── GET /api/notifications/outbox ───────────────────────────────────────────
+// â”€â”€â”€ GET /api/notifications/outbox â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * List notification outbox records for admin diagnostics.
@@ -396,7 +396,7 @@ router.get('/outbox', requireHotelAccess, async (req, res) => {
   }
 });
 
-// ─── POST /api/notifications/retry ───────────────────────────────────────────
+// â”€â”€â”€ POST /api/notifications/retry â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Retry failed notifications. Admin use only.
@@ -555,7 +555,7 @@ router.get(['/whatsapp/summary', '/summary', '/whatsapp/preview', '/preview'], r
   }
 });
 
-// ─── POST /api/notifications/whatsapp/send & /api/reports/whatsapp/send ───────
+// â”€â”€â”€ POST /api/notifications/whatsapp/send & /api/reports/whatsapp/send â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Dispatches a WhatsApp summary to the hotel owner's configured number.
@@ -707,7 +707,7 @@ router.post(['/whatsapp/send', '/send'], requireHotelAccess, async (req, res) =>
   }
 });
 
-// ─── POST /api/notifications/whatsapp/test & /api/reports/whatsapp/test ────────
+// â”€â”€â”€ POST /api/notifications/whatsapp/test & /api/reports/whatsapp/test â”€â”€â”€â”€â”€â”€â”€â”€
 
 router.post(['/whatsapp/test', '/test'], requireHotelAccess, async (req, res) => {
   const hotelId = req.body?.hotelId || req.hotelId || req.auth?.hotelId;
@@ -799,7 +799,7 @@ router.post(['/whatsapp/test', '/test'], requireHotelAccess, async (req, res) =>
   }
 });
 
-// ─── POST /api/reports/whatsapp/send-test-report ──────────────────────────────
+// â”€â”€â”€ POST /api/reports/whatsapp/send-test-report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Dispatches an explicit TEST daily report via Meta template & text.
@@ -840,7 +840,7 @@ router.post(['/whatsapp/send-test-report', '/reports/whatsapp/send-test-report',
     }
 
     const summary = await calculateDailySummary({ hotelId, businessDate });
-    const text = `🧪 *[TEST REPORT]*\n\n` + buildDailySummaryText(summary);
+    const text = `ðŸ§ª *[TEST REPORT]*\n\n` + buildDailySummaryText(summary);
 
     // Generate authoritative daily report PDF for test dispatch
     let reportPdf = null;
@@ -950,7 +950,7 @@ router.post(['/whatsapp/send-test-report', '/reports/whatsapp/send-test-report',
 });
 
 
-// ─── GET /api/notifications/whatsapp/history & /api/reports/whatsapp/history ──
+// â”€â”€â”€ GET /api/notifications/whatsapp/history & /api/reports/whatsapp/history â”€â”€
 
 router.get(['/whatsapp/history', '/history'], requireHotelAccess, async (req, res) => {
   const hotelId = req.query.hotelId || req.hotelId || req.auth?.hotelId;
@@ -972,7 +972,7 @@ router.get(['/whatsapp/history', '/history'], requireHotelAccess, async (req, re
   }
 });
 
-// ─── GET & POST /whatsapp/settings & /settings ────────────────────────────────
+// â”€â”€â”€ GET & POST /whatsapp/settings & /settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 router.get(['/whatsapp/settings', '/settings'], requireHotelAccess, async (req, res) => {
   const hotelId = req.query.hotelId || req.hotelId || req.auth?.hotelId;
@@ -1206,7 +1206,7 @@ const handleMetaNotificationWebhook = async (req, res) => {
 router.get(['/whatsapp/webhook', '/webhook'], handleMetaNotificationWebhook);
 router.post(['/whatsapp/webhook', '/webhook'], handleMetaNotificationWebhook);
 
-// ─── POST /api/notifications/whatsapp/retry-send ──────────────────────────────
+// â”€â”€â”€ POST /api/notifications/whatsapp/retry-send â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 router.post(['/whatsapp/retry-send', '/retry-send'], requireHotelAccess, async (req, res) => {
   const hotelId = req.body?.hotelId || req.hotelId || req.auth?.hotelId;
@@ -1280,7 +1280,7 @@ router.post(['/whatsapp/retry-send', '/retry-send'], requireHotelAccess, async (
   }
 });
 
-// ─── GET & POST /whatsapp/cron & /cron (SEC-06 Hardened) ─────────────────────
+// â”€â”€â”€ GET & POST /whatsapp/cron & /cron (SEC-06 Hardened) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // In-memory active mutex to prevent concurrent duplicate execution of identical scheduled jobs
 const activeCronLocks = new Set();
