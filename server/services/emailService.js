@@ -39,7 +39,7 @@ export const getSmtpConfig = () => {
   // Clean password: trim whitespace.
   // For Gmail App Passwords (which Google formats as "xxxx xxxx xxxx xxxx"),
   // strip internal spaces so it authenticates cleanly.
-  let password = (process.env.SMTP_PASSWORD || '').trim();
+  let password = (process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '').trim();
   if (host.toLowerCase().includes('gmail.com') && password.includes(' ')) {
     password = password.replace(/\s+/g, '');
   }

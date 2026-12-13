@@ -1052,7 +1052,10 @@ router.get('/settings', checkAuth, async (req, res) => {
 router.post('/settings', checkAuth, requireRoles(['super_admin']), async (req, res) => {
   try {
     const hotelId = req.body?.hotelId || req.body?.hotel_id || req.headers['x-hotel-id'] || req.query.hotelId || req.hotelId || req.auth?.hotelId;
-    const { hotelCode, partnerId, environment, apiBaseUrl } = req.body;
+    const { hotelCode, partnerId, environment, apiBaseUrl, channel_manager_enabled, channelManagerEnabled } = req.body;
+    const enabledFlag = typeof channel_manager_enabled === 'boolean'
+      ? channel_manager_enabled
+      : (typeof channelManagerEnabled === 'boolean' ? channelManagerEnabled : undefined);
     if (!hotelId) return res.status(400).json({ success: false, code: 'HOTEL_CONTEXT_REQUIRED', message: 'Hotel context is required.', requestId: req.requestId });
 
     // Fetch existing settings
@@ -1090,8 +1093,14 @@ router.post('/settings', checkAuth, requireRoles(['super_admin']), async (req, r
       aiosell_partner_id: cleanPartnerId,
       aiosell_environment: environment || existing?.aiosell_environment || 'production',
       api_base_url: apiBaseUrl !== undefined ? apiBaseUrl : existing?.api_base_url,
+      ...(enabledFlag !== undefined
+        ? {
+            channel_manager_enabled: enabledFlag,
+            status: enabledFlag && cleanHotelCode ? 'connected' : 'disconnected',
+          }
+        : {}),
       // If hotel code was cleared, set status to disconnected
-      ...(cleanHotelCode ? {} : { aiosell_status: 'disconnected', last_test_result: null }),
+      ...(cleanHotelCode ? {} : { aiosell_status: 'disconnected', status: 'disconnected', last_test_result: null }),
       updated_at: new Date().toISOString()
     };
 
@@ -1114,6 +1123,9 @@ router.post('/settings', checkAuth, requireRoles(['super_admin']), async (req, r
       if (error) throw error;
       savedData = data;
     }
+
+    // Invalidate cached channel_settings so status/config resolvers immediately see updates
+    await redisService.del(redisService.buildTenantCacheKey(hotelId, 'channel_settings')).catch(() => {});
 
     // NOTE: We do NOT sync hotelCode to hotels.property_code!
     // A hotel's internal property code is completely distinct from the channel manager property code.
