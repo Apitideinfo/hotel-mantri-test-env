@@ -962,6 +962,10 @@ export const saveChannelSettings = async (
     : input.aiosell_partner_id;
   const environment = input.environment || input.aiosell_environment || 'production';
   const apiBaseUrl = input.apiBaseUrl || input.api_base_url;
+  const channelManagerEnabled =
+    typeof input.channel_manager_enabled === 'boolean'
+      ? input.channel_manager_enabled
+      : (typeof input.channelManagerEnabled === 'boolean' ? input.channelManagerEnabled : undefined);
 
   return await apiFetch('/api/channels/settings', {
     method: 'POST',
@@ -971,7 +975,8 @@ export const saveChannelSettings = async (
       hotelCode: hotelCode !== undefined ? (hotelCode ? String(hotelCode).trim() : null) : undefined, 
       partnerId: partnerId !== undefined ? (partnerId ? String(partnerId).trim() : null) : undefined, 
       environment, 
-      apiBaseUrl 
+      apiBaseUrl,
+      ...(channelManagerEnabled !== undefined ? { channel_manager_enabled: channelManagerEnabled } : {}),
     })
   });
 };

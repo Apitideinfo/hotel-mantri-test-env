@@ -5,6 +5,7 @@ import { processAiosellReservation } from '../services/integrations/aiosell/Aios
 import { parseWebhookPayload } from '../services/integrations/aiosell/AiosellPayloadParser.js';
 import { resolveAuthorizedHotel, requireHotelAccess, forbidRoles } from '../middleware/auth.js';
 import { getChannelProviderConfig } from '../services/providerConfig.js';
+import * as redisService from '../services/redisService.js';
 import { syncRates, syncInventory, getCleanDateList } from '../services/channelSyncEngine.js';
 
 const router = express.Router();
@@ -132,6 +133,7 @@ router.all(['/status', '/health', '/test-connection'], async (req, res) => {
           updated_at: new Date().toISOString()
         })
         .eq('hotel_id', hotelId);
+      await redisService.del(redisService.buildTenantCacheKey(hotelId, 'channel_settings')).catch(() => {});
 
       return res.status(200).json({
         success: true,
@@ -165,6 +167,7 @@ router.all(['/status', '/health', '/test-connection'], async (req, res) => {
           updated_at: new Date().toISOString()
         })
         .eq('hotel_id', hotelId);
+      await redisService.del(redisService.buildTenantCacheKey(hotelId, 'channel_settings')).catch(() => {});
 
       const errObj = result.error || {};
       const errorCode = errObj.errorCode || errObj.code || 'AIOSSELL_CONNECTION_FAILED';
