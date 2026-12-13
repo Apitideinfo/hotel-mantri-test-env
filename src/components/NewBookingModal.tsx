@@ -247,14 +247,6 @@ export const NewBookingModal = ({
       setEmailError(res.emailError);
       return false;
     }
-    const maxTariff = Math.max(
-      toNum(rate),
-      ...roomNos.map((no) => toNum(roomRates[(no || '').trim()])),
-    );
-    if (settings?.gst_registered && maxTariff > 1000 && (gstType === 'No Scope' || gstSlab === 0) && !allowGstExempt) {
-      setError('Hotel is GST-registered. Select an applicable GST Scope & Rate or mark GST Exempt before saving.');
-      return false;
-    }
     setError(null);
     setEmailError(null);
     return true;

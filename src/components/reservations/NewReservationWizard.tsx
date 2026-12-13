@@ -802,11 +802,7 @@ export const NewReservationWizard = ({
         setError('Please enter a valid room rate greater than ₹0 for all selected rooms before proceeding.');
         return false;
       }
-      const hasTaxableTariff = roomRows.some((r) => toNum(r.rate) > 1000);
-      if (settings?.gst_registered && hasTaxableTariff && (gstType === 'No Scope' || gstSlab === 0) && !allowGstExempt) {
-        setError('Hotel is GST-registered. Choose a GST Scope & Rate or mark the booking explicitly as GST Exempt before proceeding.');
-        return false;
-      }
+      // GST selection is optional; smart defaults from settings.gst_registered are still applied automatically.
       return true;
     }
 
