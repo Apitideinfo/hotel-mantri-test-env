@@ -1331,17 +1331,15 @@ export const ReservationBoard = ({ onBack, initialView }: { onBack: () => void; 
             >
               <Ban className="w-3.5 h-3.5" /> Cancel
             </button>
-            {canDeleteAll && (
-              <button
-                type="button"
-                onClick={handleBulkDeleteAction}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-xs disabled:opacity-50 transition cursor-pointer shrink-0"
-                title="Delete selected reservations (Super Admin only)"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selected.size})
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleBulkDeleteAction}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-xs disabled:opacity-50 transition cursor-pointer shrink-0"
+              title="Delete selected reservation entries (with 10s Undo)"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete Entry ({selected.size})
+            </button>
           </div>
 
           <div className="h-5 w-px bg-slate-700/90 shrink-0" />
