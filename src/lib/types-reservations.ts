@@ -1,3 +1,5 @@
+import type { ExtraPersonSelection } from './extraPerson';
+
 export type ReservationStatus = 'confirmed' | 'checked_in' | 'checked_out' | 'cancelled' | 'no_show';
 
 export interface Reservation {
@@ -33,6 +35,8 @@ export interface Reservation {
   invoice_total: number;
   adults: number;
   children: number;
+  extra_person_charge?: number;
+  extra_person_details?: ExtraPersonSelection[] | null;
   remarks: string;
   internal_note: string;
   created_by: string;
@@ -77,6 +81,8 @@ export interface ReservationInput {
   nights?: number;
   adults?: number;
   children?: number;
+  extra_person_charge?: number;
+  extra_person_details?: ExtraPersonSelection[] | null;
   remarks?: string;
   internal_note?: string;
   created_by?: string;

@@ -21,6 +21,15 @@ import { useGroupReservations } from '@/hooks/useGroupReservations';
 import { useReservationDocuments } from '@/hooks/useReservationDocuments';
 import { VIP_BADGE_COLORS } from '@/lib/types-crm';
 import {
+  getExtraPersonOptionsForCategory,
+  getCategoryExtraPersonCharges,
+  calcExtraPersonPerNightTotal,
+  normalizeExtraPersonDetails,
+  type ExtraPersonKey,
+  type ExtraPersonOptionDef,
+  type ExtraPersonSelection,
+} from '@/lib/extraPerson';
+import {
   ALL_SOURCE_TYPES,
   synchronizeSourceAndType,
   getCompatibleSourcesForType,
@@ -191,6 +200,38 @@ export const BookingDetailPanel = ({
   const [editRemarks, setEditRemarks] = useState(
     reservation?.remarks || entry?.remarks || (booking.raw as any)?.remarks || '',
   );
+  const [editExtraPersons, setEditExtraPersons] = useState<Partial<Record<ExtraPersonKey, number>>>(() => {
+    const existing = normalizeExtraPersonDetails(
+      reservation?.extra_person_details ?? entry?.extra_person_details,
+    );
+    const map: Partial<Record<ExtraPersonKey, number>> = {};
+    for (const item of existing) {
+      map[item.key] = toNum(item.charge);
+    }
+    return map;
+  });
+
+  const editExtraPersonOptions = useMemo(
+    () => getExtraPersonOptionsForCategory(category?.name),
+    [category],
+  );
+
+  const editExtraPersonDetails: ExtraPersonSelection[] = useMemo(
+    () =>
+      editExtraPersonOptions
+        .filter((opt) => editExtraPersons[opt.key] !== undefined)
+        .map((opt) => ({
+          key: opt.key,
+          label: opt.label,
+          charge: toNum(editExtraPersons[opt.key]),
+        })),
+    [editExtraPersonOptions, editExtraPersons],
+  );
+
+  const editExtraPersonPerNight = useMemo(
+    () => calcExtraPersonPerNightTotal(editExtraPersonDetails),
+    [editExtraPersonDetails],
+  );
 
   const handleEditSourceChange = (newSource: string) => {
     const sync = synchronizeSourceAndType({
@@ -224,7 +265,7 @@ export const BookingDetailPanel = ({
     return calcStayNights(editCheckIn, editCheckOut);
   }, [editCheckIn, editCheckOut]);
 
-  const editTotal = editRate * editNights;
+  const editTotal = (editRate + editExtraPersonPerNight) * editNights;
   const editBalance = Math.max(0, editTotal - toNum(editAdvance));
 
   const handleSave = () => {
@@ -240,6 +281,12 @@ export const BookingDetailPanel = ({
     const splitCard = isCard ? advNum : 0;
 
     if (isReservation && reservation) {
+      const afterDisc = Math.max(0, editTotal - toNum(reservation.discount));
+      const gstCalc = calcGstFull(
+        afterDisc,
+        (reservation.gst_type as GstType) || 'No Scope',
+        (reservation.gst_slab as GstSlab) || 0,
+      );
       onEditReservation({
         room_id: room?.id ?? null,
         room_no: booking.roomNo,
@@ -249,6 +296,11 @@ export const BookingDetailPanel = ({
         check_in_date: editCheckIn,
         check_out_date: editCheckOut,
         rate: editRate,
+        extra_person_charge: editExtraPersonPerNight,
+        extra_person_details: editExtraPersonDetails,
+        taxable_amount: gstCalc.taxable,
+        gst_amount: gstCalc.gst,
+        invoice_total: gstCalc.invoiceTotal,
         source_category: editSourceCat as SourceCategory,
         source_name: editSource,
         payment_mode: editPayMode,
@@ -269,6 +321,8 @@ export const BookingDetailPanel = ({
         departure: editCheckOut,
         nights: editNights,
         room_rate: editRate,
+        extra_person_charge: editExtraPersonPerNight,
+        extra_person_details: editExtraPersonDetails,
         total: editTotal,
         company: editSource,
         source_category: srcCat,
@@ -431,6 +485,10 @@ export const BookingDetailPanel = ({
                 balance={editBalance}
                 remarks={editRemarks} setRemarks={setEditRemarks}
                 sources={sources}
+                category={category}
+                extraPersonOptions={editExtraPersonOptions}
+                extraPersons={editExtraPersons}
+                setExtraPersons={setEditExtraPersons}
               />
             ) : (
               <ViewFields 
@@ -684,7 +742,15 @@ const ViewFields = ({
           ? toNum(groupReservations[0].rate) 
           : (category?.default_tariff ?? 0))));
 
-  const total = effectiveRate * booking.nights;
+  const extraDetails = normalizeExtraPersonDetails(
+    reservation?.extra_person_details ?? entry?.extra_person_details,
+  );
+  const extraPerNight =
+    calcExtraPersonPerNightTotal(extraDetails) ||
+    toNum(reservation?.extra_person_charge ?? entry?.extra_person_charge);
+  const roomTariffTotal = effectiveRate * booking.nights;
+  const extraTotal = extraPerNight * booking.nights;
+  const total = roomTariffTotal + extraTotal;
   
   // Group calculations
   const isGroup = groupReservations.length > 1;
@@ -907,6 +973,27 @@ const ViewFields = ({
             <span className="font-extrabold text-slate-900">₹{fmtInt(effectiveRate)}/night</span>
           </div>
 
+          {(extraPerNight > 0 || extraDetails.length > 0) && (
+            <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2.5 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-indigo-900 font-bold text-[11px]">Extra Adult Charges</span>
+                <span className="font-extrabold text-indigo-800">+₹{fmtInt(extraPerNight)}/night</span>
+              </div>
+              {extraDetails.map((d) => (
+                <div key={d.key} className="flex items-center justify-between text-[11px] text-indigo-700 pl-2">
+                  <span>• {d.label}</span>
+                  <span className="font-semibold">₹{fmtInt(d.charge)}/nt × {booking.nights}N = ₹{fmtInt(d.charge * booking.nights)}</span>
+                </div>
+              ))}
+              {extraDetails.length === 0 && extraPerNight > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-indigo-700 pl-2">
+                  <span>• Extra Adult ({booking.nights}N)</span>
+                  <span className="font-semibold">₹{fmtInt(extraTotal)}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <span className="text-slate-500 font-medium">{isGroup ? `Room ${booking.roomNo} Subtotal (${booking.nights}N)` : `Stay Subtotal (${booking.nights} nights)`}</span>
             <span className="font-bold text-slate-900">₹{fmtInt(total)}</span>
@@ -1004,6 +1091,10 @@ const EditFields = (props: {
   balance: number;
   remarks: string; setRemarks: (v: string) => void;
   sources: CompanySource[];
+  category?: RoomCategory;
+  extraPersonOptions: ExtraPersonOptionDef[];
+  extraPersons: Partial<Record<ExtraPersonKey, number>>;
+  setExtraPersons: React.Dispatch<React.SetStateAction<Partial<Record<ExtraPersonKey, number>>>>;
 }) => (
   <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs space-y-4 text-xs">
     <div>
@@ -1082,6 +1173,66 @@ const EditFields = (props: {
         />
       </div>
     </div>
+
+    {props.extraPersonOptions.length > 0 && (
+      <div className="p-3 bg-indigo-50/60 border border-indigo-200/80 rounded-xl space-y-2">
+        <span className="block text-[11px] font-bold text-indigo-900 uppercase tracking-wider">
+          Extra Adult Charges ({props.category?.name})
+        </span>
+        <div className="space-y-2">
+          {props.extraPersonOptions.map((opt) => {
+            const isChecked = props.extraPersons[opt.key] !== undefined;
+            const defaults = getCategoryExtraPersonCharges(props.category);
+            return (
+              <div key={opt.key} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-indigo-100">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        props.setExtraPersons((prev) => ({
+                          ...prev,
+                          [opt.key]: defaults[opt.key] ?? 0,
+                        }));
+                      } else {
+                        props.setExtraPersons((prev) => {
+                          const next = { ...prev };
+                          delete next[opt.key];
+                          return next;
+                        });
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  {opt.label}
+                </label>
+                {isChecked && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] text-slate-400 font-semibold">₹</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={props.extraPersons[opt.key] ?? 0}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value));
+                        props.setExtraPersons((prev) => ({
+                          ...prev,
+                          [opt.key]: val,
+                        }));
+                      }}
+                      className="w-24 px-2 py-1 text-xs font-bold text-right text-slate-900 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                    />
+                    <span className="text-[10px] text-slate-400">/nt</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
 
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <div>

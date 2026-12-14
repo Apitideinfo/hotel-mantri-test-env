@@ -21,6 +21,7 @@ import { autoTable } from 'jspdf-autotable';
 import type { Reservation } from './types-reservations';
 import type { HotelSettings } from './types';
 import { previewPDF, downloadPDF } from './pdf';
+import { formatExtraPersonSummary, normalizeExtraPersonDetails } from './extraPerson';
 
 // ─── Color Palette ────────────────────────────────────────────────────────────
 
@@ -641,10 +642,19 @@ export function buildReservationConfirmationPdf(options: ReservationPdfOptions):
       const unitRate = Number(rm.rate) || (rmNights > 0 ? Math.round(Number(rm.invoice_total || 0) / rmNights) : 0);
       const totalRm = Number(rm.invoice_total) || (unitRate * rmNights);
 
+      const extraDetails = normalizeExtraPersonDetails((rm as any).extra_person_details);
+      const extraSummary = formatExtraPersonSummary(extraDetails);
+      const extraCharge = Number((rm as any).extra_person_charge) || 0;
+      const catDisplay = extraSummary
+        ? `${catName}\n+ ${extraSummary}`
+        : extraCharge > 0
+        ? `${catName}\n+ Extra Adult: Rs.${Math.round(extraCharge)}/nt`
+        : catName;
+
       tableRows.push([
         String(i + 1),
         roomLabel,
-        catName,
+        catDisplay,
         `${rm.adults || 2} Ad · ${rm.children || 0} Ch`,
         formatMealPlan(rm.meal_plan || reservation.meal_plan),
         Math.round(Number(unitRate) || 0).toLocaleString('en-IN'),
@@ -658,10 +668,19 @@ export function buildReservationConfirmationPdf(options: ReservationPdfOptions):
     const unitRate = Number(reservation.rate) > 0 ? Number(reservation.rate) : Math.round(totalVal / nights);
     const subtotal = Number(reservation.invoice_total) || (unitRate * nights);
 
+    const extraDetails = normalizeExtraPersonDetails((reservation as any).extra_person_details);
+    const extraSummary = formatExtraPersonSummary(extraDetails);
+    const extraCharge = Number((reservation as any).extra_person_charge) || 0;
+    const catDisplay = extraSummary
+      ? `${catName}\n+ ${extraSummary}`
+      : extraCharge > 0
+      ? `${catName}\n+ Extra Adult: Rs.${Math.round(extraCharge)}/nt`
+      : catName;
+
     tableRows.push([
       '1',
       roomLabel,
-      catName,
+      catDisplay,
       `${reservation.adults || 2} Ad · ${reservation.children || 0} Ch`,
       formatMealPlan(reservation.meal_plan),
       Math.round(Number(unitRate) || 0).toLocaleString('en-IN'),

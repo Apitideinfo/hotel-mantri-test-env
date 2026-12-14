@@ -54,6 +54,8 @@ export const RESERVATION_DB_COLUMNS = new Set<string>([
   'invoice_total',
   'adults',
   'children',
+  'extra_person_charge',
+  'extra_person_details',
   'remarks',
   'internal_note',
   'created_by',
@@ -805,7 +807,7 @@ export const restoreReservations = async (records: Reservation[]): Promise<Reser
     'source_name', 'payment_mode', 'advance_paid', 'pay_cash',
     'pay_upi', 'pay_card', 'pay_bank', 'payment_ref', 'discount',
     'meal_plan', 'gst_type', 'gst_slab', 'gst_amount', 'taxable_amount',
-    'invoice_total', 'adults', 'children', 'remarks', 'internal_note',
+    'invoice_total', 'adults', 'children', 'extra_person_charge', 'extra_person_details', 'remarks', 'internal_note',
     'created_by', 'status', 'room_chart_entry_id', 'group_id',
     'rate_plan', 'parent_reservation_id', 'guest_id', 'created_at', 'updated_at'
   ]);

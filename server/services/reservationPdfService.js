@@ -541,6 +541,13 @@ export const buildReservationConfirmationPdf = (options) => {
     if (options.multiRooms && options.multiRooms.length > 0) {
       roomItems = options.multiRooms.map((rm, i) => {
         const catName = rm.room_category || (rm.rate_plan && rm.rate_plan !== 'Base' ? rm.rate_plan : 'Deluxe AC Room');
+        const extraDetails = Array.isArray(rm.extra_person_details) ? rm.extra_person_details : [];
+        const extraCharge = Number(rm.extra_person_charge) || 0;
+        const extraSuffix = extraDetails.length > 0
+          ? `\n+ ${extraDetails.map((d) => `${d.label} (Rs.${Math.round(Number(d.charge) || 0)}/nt)`).join(', ')}`
+          : extraCharge > 0
+          ? `\n+ Extra Adult: Rs.${Math.round(extraCharge)}/nt`
+          : '';
         const roomLabel = rm.room_no && rm.room_no.toLowerCase() !== 'unassigned' ? `Room ${rm.room_no}` : 'Unassigned';
         const rmNights = calculateNights(rm.check_in_date || options.reservation?.check_in_date, rm.check_out_date || options.reservation?.check_out_date);
         const unitRate = Number(rm.rate) || (rmNights > 0 ? Math.round(Number(rm.invoice_total || 0) / rmNights) : 0);
@@ -548,7 +555,7 @@ export const buildReservationConfirmationPdf = (options) => {
         return {
           srNo: i + 1,
           roomNo: roomLabel,
-          roomCategory: catName,
+          roomCategory: `${catName}${extraSuffix}`,
           adultsBed: `${rm.adults || 2} + ${rm.extra_beds || 0}`,
           childInfant: `${rm.children || 0} + ${rm.infants || 0}`,
           mealPlan: formatMealPlan(rm.meal_plan || options.reservation?.meal_plan),
@@ -560,6 +567,13 @@ export const buildReservationConfirmationPdf = (options) => {
     } else {
       const res = options.reservation;
       const catName = res?.room_category || (res?.rate_plan && res?.rate_plan !== 'Base' ? res.rate_plan : 'Deluxe AC Room');
+      const extraDetails = Array.isArray(res?.extra_person_details) ? res.extra_person_details : [];
+      const extraCharge = Number(res?.extra_person_charge) || 0;
+      const extraSuffix = extraDetails.length > 0
+        ? `\n+ ${extraDetails.map((d) => `${d.label} (Rs.${Math.round(Number(d.charge) || 0)}/nt)`).join(', ')}`
+        : extraCharge > 0
+        ? `\n+ Extra Adult: Rs.${Math.round(extraCharge)}/nt`
+        : '';
       const roomLabel = res?.room_no && res?.room_no.toLowerCase() !== 'unassigned' ? `Room ${res.room_no}` : 'Unassigned';
       const unitRate = Number(res?.rate || 0);
       const total = Number(res?.invoice_total || res?.rate || 0);
@@ -567,7 +581,7 @@ export const buildReservationConfirmationPdf = (options) => {
         {
           srNo: 1,
           roomNo: roomLabel,
-          roomCategory: catName,
+          roomCategory: `${catName}${extraSuffix}`,
           adultsBed: `${res?.adults || 2} + 0`,
           childInfant: `${res?.children || 0} + 0`,
           mealPlan: formatMealPlan(res?.meal_plan),

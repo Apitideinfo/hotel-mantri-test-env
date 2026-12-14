@@ -1,4 +1,6 @@
 import type { Room, RoomCategory, SourceCategory, MealPlan, GstType, GstSlab } from './types.ts';
+import type { ExtraPersonSelection } from './extraPerson.ts';
+import { calcExtraPersonPerNightTotal } from './extraPerson.ts';
 import { isValidEmail, type ReservationInput } from './types-reservations.ts';
 import { toNum, calcGstFull } from './calc.ts';
 
@@ -76,6 +78,7 @@ export interface RoomDetailConfig {
   mealPlan?: MealPlan;
   adults?: number;
   children?: number;
+  extraPersonDetails?: ExtraPersonSelection[];
 }
 
 export interface BuildReservationInputsParams {
@@ -116,6 +119,8 @@ export interface BuildReservationInputsParams {
   rooms: Room[];
   categories: RoomCategory[];
   roomDetails?: RoomDetailConfig[];
+  extraPersonDetails?: ExtraPersonSelection[];
+  roomExtraPersons?: Record<string, ExtraPersonSelection[]>;
 }
 
 /**
@@ -172,7 +177,14 @@ export const buildReservationInputs = (params: BuildReservationInputsParams): Re
         ? toNum(params.roomRates[rawNo])
         : fallbackTariff;
 
-    const roomSubtotal = individualRate * params.nights;
+    const extraDetails =
+      item.extraPersonDetails ??
+      (rawNo && params.roomExtraPersons?.[rawNo] ? params.roomExtraPersons[rawNo] : undefined) ??
+      params.extraPersonDetails ??
+      [];
+    const extraPersonPerNight = calcExtraPersonPerNightTotal(extraDetails);
+
+    const roomSubtotal = (individualRate + extraPersonPerNight) * params.nights;
     const roomDiscount = toNum(params.discount) / (validItems.length || 1);
     const roomAfterDiscount = Math.max(0, roomSubtotal - roomDiscount);
     const {
@@ -189,6 +201,8 @@ export const buildReservationInputs = (params: BuildReservationInputsParams): Re
       room,
       catId,
       individualRate,
+      extraDetails,
+      extraPersonPerNight,
       roomDiscount,
       rTaxable,
       rGst,
@@ -263,6 +277,8 @@ export const buildReservationInputs = (params: BuildReservationInputsParams): Re
       invoice_total: calc.rInvoiceTotal,
       adults: calc.item.adults !== undefined ? toNum(calc.item.adults) : toNum(params.adults),
       children: calc.item.children !== undefined ? toNum(calc.item.children) : toNum(params.children),
+      extra_person_charge: calc.extraPersonPerNight,
+      extra_person_details: calc.extraDetails,
       remarks: params.remarks.trim(),
       internal_note: params.internalNote.trim(),
       created_by: params.createdBy.trim(),

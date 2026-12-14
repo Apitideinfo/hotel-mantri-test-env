@@ -311,6 +311,8 @@ export interface CompanySource {
   source_category: SourceCategory;
 }
 
+import type { ExtraPersonChargesMap, ExtraPersonSelection } from './extraPerson';
+
 export interface RoomCategory {
   id: string;
   hotel_id: string;
@@ -319,6 +321,7 @@ export interface RoomCategory {
   is_active: boolean;
   default_tariff: number;
   extra_bed_charge: number;
+  extra_person_charges?: ExtraPersonChargesMap | null;
   created_at: string;
   room_count?: number;
   total_rooms?: number;
@@ -451,6 +454,8 @@ export interface RoomChartEntry {
   checked_out_at: string | null;
   reservation_id: string | null;
   guest_id?: string | null;
+  extra_person_charge?: number;
+  extra_person_details?: ExtraPersonSelection[] | null;
 }
 
 export type RoomChartEntryInput = Omit<RoomChartEntry, 'id' | 'hotel_id'>;

@@ -59,6 +59,8 @@ export const RESERVATION_DB_COLUMNS = new Set([
   'invoice_total',
   'adults',
   'children',
+  'extra_person_charge',
+  'extra_person_details',
   'remarks',
   'internal_note',
   'created_by',

@@ -12,6 +12,13 @@ import type {
   MealPlan, GstType, GstSlab,
 } from '@/lib/types';
 import { SOURCE_CATEGORIES, MEAL_PLANS, GST_TYPES, GST_SLABS, groupRoomsByCategory, compareRoomNo } from '@/lib/types';
+import {
+  getExtraPersonOptionsForCategory,
+  getCategoryExtraPersonCharges,
+  calcExtraPersonPerNightTotal,
+  type ExtraPersonKey,
+  type ExtraPersonSelection,
+} from '@/lib/extraPerson';
 import { isValidEmail, type ReservationInput } from '@/lib/types-reservations';
 import { fmtMoney, fmtInt, toNum, calcGstFull, addDays, calcStayNights } from '@/lib/calc';
 import { apiFetch } from '@/lib/api-fetch';
@@ -151,6 +158,7 @@ export const NewBookingModal = ({
   const [companyGst, setCompanyGst] = useState('');
   const [createdBy, setCreatedBy] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
+  const [selectedExtraPersons, setSelectedExtraPersons] = useState<Partial<Record<ExtraPersonKey, number>>>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -166,15 +174,47 @@ export const NewBookingModal = ({
     [rooms, roomNos],
   );
 
+  const activeExtraCategory = useMemo(() => {
+    if (selectedCategoryFilter !== 'all') {
+      return categories.find((c) => c.id === selectedCategoryFilter);
+    }
+    if (selectedRooms.length > 0) {
+      return categories.find((c) => c.id === selectedRooms[0].category_id);
+    }
+    return undefined;
+  }, [selectedCategoryFilter, selectedRooms, categories]);
+
+  const activeExtraPersonOptions = useMemo(
+    () => getExtraPersonOptionsForCategory(activeExtraCategory?.name),
+    [activeExtraCategory],
+  );
+
+  const extraPersonDetails: ExtraPersonSelection[] = useMemo(() => {
+    return activeExtraPersonOptions
+      .filter((opt) => selectedExtraPersons[opt.key] !== undefined)
+      .map((opt) => ({
+        key: opt.key,
+        label: opt.label,
+        charge: toNum(selectedExtraPersons[opt.key]),
+      }));
+  }, [activeExtraPersonOptions, selectedExtraPersons]);
+
+  const extraPersonPerNight = useMemo(
+    () => calcExtraPersonPerNightTotal(extraPersonDetails),
+    [extraPersonDetails],
+  );
+
   const nights = useMemo(() => {
     return calcStayNights(checkIn, checkOut);
   }, [checkIn, checkOut]);
 
-  const subtotal = roomNos.reduce((sum, no) => {
+  const roomTariffSubtotal = roomNos.reduce((sum, no) => {
     const cleanNo = (no || '').trim();
     const rRate = roomRates[cleanNo] !== undefined ? roomRates[cleanNo] : toNum(rate);
     return sum + rRate * nights;
   }, 0);
+  const extraPersonSubtotal = extraPersonPerNight * nights * Math.max(1, roomNos.length);
+  const subtotal = roomTariffSubtotal + extraPersonSubtotal;
   const afterDiscount = Math.max(0, subtotal - toNum(discount));
   const { taxable: _taxable, gst, invoiceTotal } = calcGstFull(afterDiscount, gstType, gstSlab);
   const totalReceived = toNum(payCash) + toNum(payUpi) + toNum(payCard) + toNum(payBank);
@@ -287,6 +327,7 @@ export const NewBookingModal = ({
       createdBy,
       rooms,
       categories,
+      extraPersonDetails,
     });
   };
 
@@ -789,6 +830,74 @@ export const NewBookingModal = ({
                       className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-black"
                     />
                   </div>
+
+                  {activeExtraPersonOptions.length > 0 && (
+                    <div className="mt-3 p-3 bg-indigo-50/60 border border-indigo-200/80 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-indigo-900 uppercase tracking-wider">
+                          Extra Adult Charges ({activeExtraCategory?.name})
+                        </span>
+                        {extraPersonPerNight > 0 && (
+                          <span className="text-[11px] font-black text-indigo-700">
+                            +₹{fmtInt(extraPersonPerNight)}/night
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        {activeExtraPersonOptions.map((opt) => {
+                          const isChecked = selectedExtraPersons[opt.key] !== undefined;
+                          const defaultCharges = getCategoryExtraPersonCharges(activeExtraCategory);
+                          return (
+                            <div key={opt.key} className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-lg border border-indigo-100">
+                              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-800">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedExtraPersons((prev) => ({
+                                        ...prev,
+                                        [opt.key]: defaultCharges[opt.key] ?? 0,
+                                      }));
+                                    } else {
+                                      setSelectedExtraPersons((prev) => {
+                                        const next = { ...prev };
+                                        delete next[opt.key];
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                  className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                />
+                                {opt.label}
+                              </label>
+                              {isChecked && (
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] text-slate-400 font-semibold">₹</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={selectedExtraPersons[opt.key] ?? 0}
+                                    onChange={(e) => {
+                                      const val = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value));
+                                      setSelectedExtraPersons((prev) => ({
+                                        ...prev,
+                                        [opt.key]: val,
+                                      }));
+                                    }}
+                                    aria-label={`${opt.label} charge per night`}
+                                    className="w-24 px-2 py-1 text-xs font-bold text-right text-slate-900 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                                  />
+                                  <span className="text-[10px] text-slate-400">/nt</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -867,18 +976,22 @@ export const NewBookingModal = ({
               </div>
 
               {/* Financial Calculation Summary Bar */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 grid grid-cols-2 sm:grid-cols-5 gap-3 text-left">
                 <div>
                   <span className="block text-[11px] font-bold text-slate-500">Rooms & Nights</span>
                   <span className="text-xs font-black text-slate-800 mt-0.5 block">{roomNos.length || 1} Rooms · {nights} Nights</span>
                 </div>
                 <div>
-                  <span className="block text-[11px] font-bold text-slate-500">Stay Subtotal</span>
-                  <span className="text-xs font-black text-slate-900 mt-0.5 block">₹{fmtInt(subtotal)}</span>
+                  <span className="block text-[11px] font-bold text-slate-500">Room Tariff</span>
+                  <span className="text-xs font-black text-slate-900 mt-0.5 block">₹{fmtInt(roomTariffSubtotal)}</span>
                 </div>
                 <div>
-                  <span className="block text-[11px] font-bold text-slate-500">Advance Paid</span>
-                  <span className="text-xs font-black text-emerald-700 mt-0.5 block">₹{fmtInt(totalReceived)}</span>
+                  <span className="block text-[11px] font-bold text-slate-500">Extra Adults</span>
+                  <span className="text-xs font-black text-indigo-700 mt-0.5 block">₹{fmtInt(extraPersonSubtotal)}</span>
+                </div>
+                <div>
+                  <span className="block text-[11px] font-bold text-slate-500">Stay Subtotal</span>
+                  <span className="text-xs font-black text-slate-900 mt-0.5 block">₹{fmtInt(subtotal)}</span>
                 </div>
                 <div>
                   <span className="block text-[11px] font-bold text-slate-500">Balance Due</span>

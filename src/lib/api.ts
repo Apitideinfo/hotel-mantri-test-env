@@ -5,6 +5,7 @@ import type {
   OtherDailyEntries, OtherDailyEntriesInput, CompanySource, SourceCategory, DerivedReport,
   RoomCategory, Room, RoomInput, PayMode, MealPlan, GstType, GstSlab,
 } from './types';
+import type { ExtraPersonChargesMap } from './extraPerson';
 import { normalizePayMode } from './types';
 import type { Reservation } from './types-reservations';
 import { calcCashClosing, toNum, buildDerivedReport, aggregateRoomChart, buildMtdYtdFromDaily, buildCashFlow, calcTotalRevenue, aggregateDerived, getTodayLocal, calcStayNights, isStayOccupiedOnDate, addDays, reconcilePeriodFinances, daysInMonth, ytdDays } from './calc';
@@ -218,20 +219,42 @@ export const getRoomCategories = async (hotelId?: string, onlyActive: boolean = 
 
 export const upsertRoomCategory = async (
   name: string, id?: string,
-  defaults?: { default_tariff?: number; extra_bed_charge?: number; is_active?: boolean }
+  defaults?: {
+    default_tariff?: number;
+    extra_bed_charge?: number;
+    extra_person_charges?: ExtraPersonChargesMap;
+    is_active?: boolean;
+  }
 ): Promise<RoomCategory> => {
   const hotelId = getCurrentHotelId();
+  const isMissingColError = (err: any) =>
+    typeof err?.message === 'string' &&
+    err.message.includes('extra_person_charges') &&
+    (err.message.includes('schema cache') || err.message.includes('column'));
+
   if (id) {
     const patch: Record<string, unknown> = { name: name.trim() };
     if (defaults?.default_tariff !== undefined) patch.default_tariff = defaults.default_tariff;
     if (defaults?.extra_bed_charge !== undefined) patch.extra_bed_charge = defaults.extra_bed_charge;
+    if (defaults?.extra_person_charges !== undefined) patch.extra_person_charges = defaults.extra_person_charges;
     if (defaults?.is_active !== undefined) patch.is_active = defaults.is_active;
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('room_categories')
       .update(patch)
       .eq('id', id)
       .select('*')
       .single();
+    if (error && isMissingColError(error)) {
+      const { extra_person_charges: _omitted, ...fallbackPatch } = patch;
+      const retry = await supabase
+        .from('room_categories')
+        .update(fallbackPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     await invalidateRoomInventory(hotelId);
     return data as RoomCategory;
@@ -244,16 +267,30 @@ export const upsertRoomCategory = async (
     .limit(1)
     .maybeSingle();
   const nextOrder = existing ? (existing as { sort_order: number }).sort_order + 1 : 1;
-  const { data, error } = await supabase
+  const insertPayload: Record<string, unknown> = {
+    hotel_id: hotelId,
+    name: name.trim(),
+    sort_order: nextOrder,
+    default_tariff: defaults?.default_tariff ?? 0,
+    extra_bed_charge: defaults?.extra_bed_charge ?? 0,
+    extra_person_charges: defaults?.extra_person_charges ?? {},
+    is_active: defaults?.is_active ?? true,
+  };
+  let { data, error } = await supabase
     .from('room_categories')
-    .insert({
-      hotel_id: hotelId, name: name.trim(), sort_order: nextOrder,
-      default_tariff: defaults?.default_tariff ?? 0,
-      extra_bed_charge: defaults?.extra_bed_charge ?? 0,
-      is_active: defaults?.is_active ?? true,
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
+  if (error && isMissingColError(error)) {
+    const { extra_person_charges: _omitted, ...fallbackPayload } = insertPayload;
+    const retry = await supabase
+      .from('room_categories')
+      .insert(fallbackPayload)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   await invalidateRoomInventory(hotelId);
   return data as RoomCategory;

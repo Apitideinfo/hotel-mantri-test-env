@@ -5,6 +5,11 @@ import {
 } from 'lucide-react';
 import type { RoomCategory, Room, RoomInput } from '@/lib/types';
 import {
+  getExtraPersonOptionsForCategory,
+  getCategoryExtraPersonCharges,
+  type ExtraPersonChargesMap,
+} from '@/lib/extraPerson';
+import {
   getRoomCategories, getRooms, saveRoom, deleteRoom, bulkInsertRooms,
   upsertRoomCategory, deleteRoomCategory, toggleRoomCategoryStatus,
 } from '@/lib/api';
@@ -143,15 +148,25 @@ const OverviewView = ({ categories, rooms, activeCats, activeRooms, inactiveRoom
               {categories.map((c) => {
                 const count = rooms.filter((r) => r.category_id === c.id).length;
                 const activeCount = rooms.filter((r) => r.category_id === c.id && r.is_active).length;
+                const extraOpts = getExtraPersonOptionsForCategory(c.name);
+                const extraCharges = getCategoryExtraPersonCharges(c);
                 return (
-                  <div key={c.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0">
+                  <div key={c.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <span className={`w-2 h-2 rounded-full ${c.is_active ? 'bg-emerald-500' : 'bg-slate-300'}`} />
                       <span className="text-sm font-medium text-slate-700">{c.name}</span>
                     </div>
-                    <div className="flex items-center gap-4 text-xs">
+                    <div className="flex items-center gap-3 text-xs flex-wrap">
                       <span className="text-slate-500">₹{fmtMoney(c.default_tariff)} <span className="text-slate-400">tariff</span></span>
-                      <span className="text-slate-500">₹{fmtMoney(c.extra_bed_charge)} <span className="text-slate-400">extra bed</span></span>
+                      {extraOpts.length > 0 ? (
+                        extraOpts.map((opt) => (
+                          <span key={opt.key} className="text-slate-500">
+                            ₹{fmtMoney(extraCharges[opt.key] ?? 0)} <span className="text-slate-400">{opt.shortLabel.toLowerCase()}</span>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-500">₹{fmtMoney(c.extra_bed_charge)} <span className="text-slate-400">extra bed</span></span>
+                      )}
                       <span className="font-semibold text-slate-700 tabular-nums">{activeCount}/{count} <span className="text-slate-400 font-normal">rooms</span></span>
                     </div>
                   </div>
@@ -206,14 +221,22 @@ const CategoriesView = ({ categories, setCategories, setError }: {
   const [name, setName] = useState('');
   const [tariff, setTariff] = useState(0);
   const [extraBed, setExtraBed] = useState(0);
+  const [extraPersonCharges, setExtraPersonCharges] = useState<ExtraPersonChargesMap>({});
   const [saving, setSaving] = useState(false);
 
+  const extraPersonOptions = getExtraPersonOptionsForCategory(name);
+
   const reset = () => {
-    setName(''); setTariff(0); setExtraBed(0); setEditId(null); setShowForm(false);
+    setName(''); setTariff(0); setExtraBed(0); setExtraPersonCharges({}); setEditId(null); setShowForm(false);
   };
 
   const startEdit = (c: RoomCategory) => {
-    setEditId(c.id); setName(c.name); setTariff(toNum(c.default_tariff)); setExtraBed(toNum(c.extra_bed_charge)); setShowForm(true);
+    setEditId(c.id);
+    setName(c.name);
+    setTariff(toNum(c.default_tariff));
+    setExtraBed(toNum(c.extra_bed_charge));
+    setExtraPersonCharges(getCategoryExtraPersonCharges(c));
+    setShowForm(true);
   };
 
   const handleSave = async () => {
@@ -221,7 +244,19 @@ const CategoriesView = ({ categories, setCategories, setError }: {
     if (!name.trim()) { setError('Category name is required.'); return; }
     try {
       setSaving(true);
-      const saved = await upsertRoomCategory(name, editId ?? undefined, { default_tariff: tariff, extra_bed_charge: extraBed });
+      const cleanExtraPersonCharges: ExtraPersonChargesMap = {};
+      for (const opt of extraPersonOptions) {
+        cleanExtraPersonCharges[opt.key] = toNum(extraPersonCharges[opt.key]);
+      }
+      const effectiveExtraBed =
+        extraPersonOptions.length > 0
+          ? toNum(cleanExtraPersonCharges[extraPersonOptions[0].key])
+          : extraBed;
+      const saved = await upsertRoomCategory(name, editId ?? undefined, {
+        default_tariff: tariff,
+        extra_bed_charge: effectiveExtraBed,
+        extra_person_charges: cleanExtraPersonCharges,
+      });
       if (editId) {
         setCategories((prev) => prev.map((c) => (c.id === editId ? saved : c)));
       } else {
@@ -280,7 +315,19 @@ const CategoriesView = ({ categories, setCategories, setError }: {
             className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-sky-500" />
           <div className="grid grid-cols-2 gap-3">
             <NumInput label="Default Tariff" prefix="₹" value={tariff} onChange={setTariff} />
-            <NumInput label="Extra Bed Charge" prefix="₹" value={extraBed} onChange={setExtraBed} />
+            {extraPersonOptions.length > 0 ? (
+              extraPersonOptions.map((opt) => (
+                <NumInput
+                  key={opt.key}
+                  label={`${opt.label} Charge`}
+                  prefix="₹"
+                  value={toNum(extraPersonCharges[opt.key])}
+                  onChange={(v) => setExtraPersonCharges((prev) => ({ ...prev, [opt.key]: v }))}
+                />
+              ))
+            ) : (
+              <NumInput label="Extra Bed Charge" prefix="₹" value={extraBed} onChange={setExtraBed} />
+            )}
           </div>
           <button onClick={handleSave} disabled={saving}
             className="w-full flex items-center justify-center gap-2 bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl transition">
@@ -313,7 +360,17 @@ const CategoriesView = ({ categories, setCategories, setError }: {
                   {c.name}
                   {!c.is_active && <span className="text-[10px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-normal">Inactive</span>}
                 </p>
-                <p className="text-xs text-slate-400">₹{fmtMoney(c.default_tariff)} tariff · ₹{fmtMoney(c.extra_bed_charge)} extra bed</p>
+                <p className="text-xs text-slate-400">
+                  ₹{fmtMoney(c.default_tariff)} tariff
+                  {(() => {
+                    const opts = getExtraPersonOptionsForCategory(c.name);
+                    if (opts.length > 0) {
+                      const charges = getCategoryExtraPersonCharges(c);
+                      return opts.map((opt) => ` · ₹${fmtMoney(charges[opt.key] ?? 0)} ${opt.shortLabel.toLowerCase()}`).join('');
+                    }
+                    return ` · ₹${fmtMoney(c.extra_bed_charge)} extra bed`;
+                  })()}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1">
