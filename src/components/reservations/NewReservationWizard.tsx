@@ -157,6 +157,7 @@ export const NewReservationWizard = ({
   }, [onClose]);
 
   const isSubmittingRef = useRef(false);
+  const submissionIdempotencyKeyRef = useRef<string>(crypto.randomUUID());
 
   /* ── State: Navigation ── */
   const [step, setStep] = useState<WizardStep>(1);
@@ -941,6 +942,10 @@ export const NewReservationWizard = ({
       });
     }
 
+    inputs.forEach((inp) => {
+      (inp as any).idempotency_key = submissionIdempotencyKeyRef.current;
+    });
+
     return inputs;
   };
 
@@ -988,6 +993,7 @@ export const NewReservationWizard = ({
       }
 
       // Display success modal with voucher, WhatsApp, and confirmation actions
+      submissionIdempotencyKeyRef.current = crypto.randomUUID();
       const successPayload = savedList.length > 0 ? (savedList as any) : inputs;
       setSuccess(successPayload);
     } catch (err: any) {

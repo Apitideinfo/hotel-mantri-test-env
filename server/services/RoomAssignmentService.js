@@ -74,11 +74,50 @@ export const RESERVATION_DB_COLUMNS = new Set([
   'updated_at',
 ]);
 
+const RESERVATION_NUMERIC_COLUMNS = new Set([
+  'rate',
+  'advance_paid',
+  'pay_cash',
+  'pay_upi',
+  'pay_card',
+  'pay_bank',
+  'discount',
+  'gst_slab',
+  'gst_amount',
+  'taxable_amount',
+  'invoice_total',
+  'extra_person_charge',
+]);
+
+const RESERVATION_INTEGER_COLUMNS = new Set([
+  'adults',
+  'children',
+]);
+
+const RESERVATION_UUID_COLUMNS = new Set([
+  'room_id',
+  'room_chart_entry_id',
+  'group_id',
+  'parent_reservation_id',
+  'guest_id',
+]);
+
 export const sanitizeReservationPayload = (raw) => {
   if (!raw || typeof raw !== 'object') return {};
   const clean = {};
   for (const [key, val] of Object.entries(raw)) {
-    if (RESERVATION_DB_COLUMNS.has(key) && val !== undefined) {
+    if (!RESERVATION_DB_COLUMNS.has(key) || val === undefined) continue;
+
+    if (RESERVATION_NUMERIC_COLUMNS.has(key)) {
+      const n = Number(val);
+      clean[key] = val === '' || val === null || !Number.isFinite(n) ? 0 : n;
+    } else if (RESERVATION_INTEGER_COLUMNS.has(key)) {
+      const n = Number(val);
+      const minVal = key === 'adults' ? 1 : 0;
+      clean[key] = val === '' || val === null || !Number.isFinite(n) ? minVal : Math.max(minVal, Math.round(n));
+    } else if (RESERVATION_UUID_COLUMNS.has(key)) {
+      clean[key] = typeof val === 'string' && val.trim() === '' ? null : val;
+    } else {
       clean[key] = val;
     }
   }
@@ -346,8 +385,12 @@ export const createReservationsAtomically = async ({
         .single();
 
       if (insertErr) {
-        console.error('[RoomAssignmentService] Insert error:', insertErr);
-        // Translate PostgreSQL errors cleanly
+        console.error('[RoomAssignmentService] Insert error:', {
+          code: insertErr.code,
+          message: insertErr.message,
+          details: insertErr.details,
+          hint: insertErr.hint,
+        });
         if (insertErr.code === '23P01' || insertErr.message?.includes('INVALID_STAY_DATES')) {
           throw { status: 400, code: 'INVALID_STAY_DATES', message: 'Check-out date must be after check-in date.' };
         }
@@ -357,6 +400,15 @@ export const createReservationsAtomically = async ({
             code: 'ROOM_ALREADY_BOOKED',
             message: `Room ${assignedRoomNo || 'selected'} is already booked for part of this stay. Please choose another room.`,
           };
+        }
+        if (insertErr.code === '22P02') {
+          throw { status: 400, code: 'INVALID_FIELD_FORMAT', message: 'One or more reservation fields have an invalid format.' };
+        }
+        if (insertErr.code === '23503') {
+          throw { status: 400, code: 'INVALID_REFERENCE', message: 'Referenced room, guest, or hotel record was not found.' };
+        }
+        if (insertErr.code === 'PGRST204') {
+          throw { status: 500, code: 'SCHEMA_MISMATCH', message: 'Reservation schema mismatch detected. Please contact support.' };
         }
         throw { status: 500, code: 'RESERVATION_SAVE_FAILED', message: 'Failed to create reservation in database.' };
       }
@@ -653,7 +705,20 @@ export const updateReservationAtomically = async ({
       .single();
 
     if (updateErr) {
-      console.error('[RoomAssignmentService] Update error:', updateErr);
+      console.error('[RoomAssignmentService] Update error:', {
+        code: updateErr.code,
+        message: updateErr.message,
+        details: updateErr.details,
+      });
+      if (updateErr.code === '23P01' || updateErr.message?.includes('INVALID_STAY_DATES')) {
+        throw { status: 400, code: 'INVALID_STAY_DATES', message: 'Check-out date must be after check-in date.' };
+      }
+      if (updateErr.code === '23P02' || updateErr.message?.includes('ROOM_ALREADY_BOOKED')) {
+        throw { status: 409, code: 'ROOM_ALREADY_BOOKED', message: `Room ${normRoom || 'selected'} is already booked for part of this stay.` };
+      }
+      if (updateErr.code === '22P02') {
+        throw { status: 400, code: 'INVALID_FIELD_FORMAT', message: 'One or more reservation fields have an invalid format.' };
+      }
       throw { status: 500, code: 'UPDATE_FAILED', message: 'Failed to update reservation in database.' };
     }
 
