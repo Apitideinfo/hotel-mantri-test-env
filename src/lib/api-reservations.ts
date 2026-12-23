@@ -69,11 +69,50 @@ export const RESERVATION_DB_COLUMNS = new Set<string>([
   'updated_at',
 ]);
 
+const RESERVATION_NUMERIC_COLUMNS = new Set<string>([
+  'rate',
+  'advance_paid',
+  'pay_cash',
+  'pay_upi',
+  'pay_card',
+  'pay_bank',
+  'discount',
+  'gst_slab',
+  'gst_amount',
+  'taxable_amount',
+  'invoice_total',
+  'extra_person_charge',
+]);
+
+const RESERVATION_INTEGER_COLUMNS = new Set<string>([
+  'adults',
+  'children',
+]);
+
+const RESERVATION_UUID_COLUMNS = new Set<string>([
+  'room_id',
+  'room_chart_entry_id',
+  'group_id',
+  'parent_reservation_id',
+  'guest_id',
+]);
+
 export const sanitizeReservationPayload = (raw: Record<string, any>): Record<string, any> => {
   if (!raw || typeof raw !== 'object') return {};
   const clean: Record<string, any> = {};
   for (const [key, val] of Object.entries(raw)) {
-    if (RESERVATION_DB_COLUMNS.has(key) && val !== undefined) {
+    if (!RESERVATION_DB_COLUMNS.has(key) || val === undefined) continue;
+
+    if (RESERVATION_NUMERIC_COLUMNS.has(key)) {
+      const n = Number(val);
+      clean[key] = val === '' || val === null || !Number.isFinite(n) ? 0 : n;
+    } else if (RESERVATION_INTEGER_COLUMNS.has(key)) {
+      const n = Number(val);
+      const minVal = key === 'adults' ? 1 : 0;
+      clean[key] = val === '' || val === null || !Number.isFinite(n) ? minVal : Math.max(minVal, Math.round(n));
+    } else if (RESERVATION_UUID_COLUMNS.has(key)) {
+      clean[key] = typeof val === 'string' && val.trim() === '' ? null : val;
+    } else {
       clean[key] = val;
     }
   }
@@ -185,7 +224,6 @@ export const saveReservation = async (
   input: ReservationInput,
   id?: string,
 ): Promise<Reservation> => {
-  const hotelId = getCurrentHotelId();
   const ci = (input.check_in_date || '').slice(0, 10);
   const co = (input.check_out_date || '').slice(0, 10);
 
@@ -212,301 +250,68 @@ export const saveReservation = async (
     throw new Error('Please enter a valid email address.');
   }
 
-  const normRoom = (input.room_no || '').trim().toLowerCase();
-  const isPhysical = normRoom && normRoom !== 'unassigned' && normRoom !== 'tbd';
+  const sanitizedInput = {
+    ...input,
+    ...sanitizeReservationPayload(input as Record<string, any>),
+    ...(input.room_category_id !== undefined ? { room_category_id: input.room_category_id } : {}),
+    ...((input as any).allowEmptyEmail !== undefined ? { allowEmptyEmail: (input as any).allowEmptyEmail } : {}),
+    ...((input as any).allowBackdated !== undefined ? { allowBackdated: (input as any).allowBackdated } : {}),
+    ...((input as any).is_ota !== undefined ? { is_ota: (input as any).is_ota } : {}),
+  };
 
-  // Try authoritative backend endpoint (checks availability atomically inside distributed transaction locks)
-  try {
-    if (id && id.trim() !== '') {
-      const res = await apiFetch(`/api/reservations/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(input),
-      });
-      if (res?.reservation) {
-        dispatchChannelEvent('RESERVATION_MODIFIED', {
-          startDate: res.reservation.check_in_date,
-          endDate: res.reservation.check_out_date,
-          room_no: res.reservation.room_no,
-          room_id: res.reservation.room_id,
-        }).catch(e => console.warn('[saveReservation] Auto-sync warning:', e));
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
-        }
-        return {
-          ...res.reservation,
-          _emailDelivery: res.emailDelivery,
-          _emailStatus: res.emailStatus,
-        };
-      }
-    } else {
-      const res = await apiFetch('/api/reservations', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      });
-      if (res?.reservation) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
-        }
-        return {
-          ...res.reservation,
-          _emailDelivery: res.emailDelivery,
-          _emailStatus: res.emailStatus,
-        };
-      }
+  if (!isNew) {
+    const res = await apiFetch(`/api/reservations/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(sanitizedInput),
+    });
+    if (!res?.reservation) {
+      throw new Error(res?.message || 'Failed to update reservation.');
     }
-  } catch (err: any) {
-    if (
-      err?.code === 'ROOM_ALREADY_BOOKED' ||
-      err?.code === 'ROOM_ASSIGNMENT_CONFLICT' ||
-      err?.code === 'INVALID_STAY_DATES' ||
-      err?.code === 'RESERVATION_DUPLICATE' ||
-      err?.code === 'GUEST_EMAIL_REQUIRED' ||
-      err?.code === 'INVALID_GUEST_EMAIL' ||
-      err?.status === 409 ||
-      err?.status === 422
-    ) {
-      throw new Error(err.message || 'Validation error');
-    }
-    console.warn('[saveReservation] Backend call deferred to direct database update:', err?.message || err);
-  }
-
-  // Direct Supabase fallback: perform client-side availability check
-  if (isPhysical) {
-    const isAvail = await checkRoomAvailability(input.room_no, ci, co, id);
-    if (!isAvail) {
-      throw new Error(`Room ${input.room_no} is already booked for part of this stay. Please choose another room or change the dates.`);
-    }
-  }
-  const rawPayload = sanitizeReservationPayload({ ...input, hotel_id: hotelId });
-
-  if (isNew && !isOta && !allowEmptyEmail) {
-    if (!cleanEmail) {
-      throw new Error('Guest email is required.');
-    }
-    if (!isValidEmail(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
-  } else if (cleanEmail && !isValidEmail(cleanEmail)) {
-    throw new Error('Please enter a valid email address.');
-  }
-
-  // Sync guest into guests master table if name or phone provided
-  try {
-    const cleanName = (rawPayload.guest_name ?? '').trim();
-    const cleanPhone = (rawPayload.guest_phone ?? '').trim();
-    const cleanEmail = (rawPayload.guest_email ?? '').trim();
-    if (cleanName && !rawPayload.guest_id) {
-      let existingGuest: { id: string } | null = null;
-      if (cleanPhone) {
-        const { data: g } = await supabase
-          .from('guests')
-          .select('id')
-          .eq('hotel_id', hotelId)
-          .eq('mobile', cleanPhone)
-          .maybeSingle();
-        existingGuest = g;
-      }
-      if (!existingGuest) {
-        const { data: g } = await supabase
-          .from('guests')
-          .select('id')
-          .eq('hotel_id', hotelId)
-          .ilike('name', cleanName)
-          .maybeSingle();
-        existingGuest = g;
-      }
-
-      if (existingGuest) {
-        rawPayload.guest_id = existingGuest.id;
-        await supabase
-          .from('guests')
-          .update({
-            mobile: cleanPhone || undefined,
-            email: cleanEmail || undefined,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', existingGuest.id);
-      } else {
-        const { data: newG } = await supabase
-          .from('guests')
-          .insert({
-            hotel_id: hotelId,
-            name: cleanName,
-            mobile: cleanPhone,
-            email: cleanEmail,
-          })
-          .select('id')
-          .single();
-        if (newG) rawPayload.guest_id = newG.id;
-      }
-    }
-  } catch {
-    // Non-blocking guest sync
-  }
-
-  if (id && id.trim() !== '') {
-    const updatePayload = sanitizeReservationPayload({ ...rawPayload, updated_at: new Date().toISOString() });
-    const { data, error } = await supabase
-      .from('reservations')
-      .update(updatePayload)
-      .eq('id', id)
-      .select('*')
-      .single();
-    if (error) {
-      if (error.code === '23P01' || error.message?.includes('INVALID_STAY_DATES')) {
-        throw new Error('Check-out date must be after check-in date.');
-      }
-      if (error.code === '23P02' || error.message?.includes('ROOM_ALREADY_BOOKED')) {
-        throw new Error(`Room ${rawPayload.room_no} is already booked for part of this stay. Please choose another room.`);
-      }
-      throw error;
-    }
-    const res = data as Reservation;
     dispatchChannelEvent('RESERVATION_MODIFIED', {
-      startDate: res.check_in_date,
-      endDate: res.check_out_date,
-      room_no: res.room_no,
-      room_id: res.room_id,
-    }).catch(e => console.warn('[saveReservation] Auto-sync warning:', e));
-
-    if (toNum(res.advance_paid) > 0) {
-      const paymentDate = res.check_in_date || (new Date()).toISOString().slice(0, 10);
-      const paymentMethod = res.payment_mode || (toNum(res.pay_bank) > 0 ? 'Bank' : toNum(res.pay_upi) > 0 ? 'UPI' : toNum(res.pay_card) > 0 ? 'Card' : 'Cash');
-      (async () => {
-        try {
-          const { data: existingEvents } = await supabase
-            .from('booking_timeline')
-            .select('id, event_data')
-            .eq('reservation_id', res.id)
-            .eq('event_type', 'advance_payment')
-            .limit(1);
-
-          if (existingEvents && existingEvents.length > 0) {
-            await supabase
-              .from('booking_timeline')
-              .update({
-                event_description: `Advance payment for reservation: ${res.guest_name} (${paymentMethod})`,
-                event_amount: toNum(res.advance_paid),
-                event_data: {
-                  ...(existingEvents[0].event_data || {}),
-                  payment_date: paymentDate,
-                  business_date: paymentDate,
-                  payment_method: paymentMethod,
-                  pay_cash: res.pay_cash ?? 0,
-                  pay_bank: res.pay_bank ?? 0,
-                  pay_upi: res.pay_upi ?? 0,
-                  pay_card: res.pay_card ?? 0,
-                  updated_at: new Date().toISOString(),
-                },
-              })
-              .eq('id', existingEvents[0].id);
-          } else {
-            await supabase.from('booking_timeline').insert({
-              hotel_id: hotelId,
-              reservation_id: res.id,
-              event_type: 'advance_payment',
-              event_description: `Advance payment for reservation: ${res.guest_name} (${paymentMethod})`,
-              event_amount: toNum(res.advance_paid),
-              event_data: {
-                payment_date: paymentDate,
-                business_date: paymentDate,
-                payment_method: paymentMethod,
-                pay_cash: res.pay_cash ?? 0,
-                pay_bank: res.pay_bank ?? 0,
-                pay_upi: res.pay_upi ?? 0,
-                pay_card: res.pay_card ?? 0,
-              },
-              performed_by: 'STAFF',
-            });
-          }
-        } catch (e) {
-          console.warn('[saveReservation] Timeline advance sync error:', e);
-        }
-      })().catch(() => {});
+      startDate: res.reservation.check_in_date,
+      endDate: res.reservation.check_out_date,
+      room_no: res.reservation.room_no,
+      room_id: res.reservation.room_id,
+    }).catch((e) => console.warn('[saveReservation] Auto-sync warning:', e));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
     }
-
-    return res;
+    return {
+      ...res.reservation,
+      _emailDelivery: res.emailDelivery,
+      _emailStatus: res.emailStatus,
+    };
   }
 
-  if (!id) {
-    const { data: existingRecent } = await supabase
-      .from('reservations')
-      .select('*')
-      .eq('hotel_id', hotelId)
-      .eq('room_no', rawPayload.room_no)
-      .eq('check_in_date', rawPayload.check_in_date)
-      .eq('check_out_date', rawPayload.check_out_date)
-      .eq('guest_name', rawPayload.guest_name)
-      .order('created_at', { ascending: false })
-      .limit(1);
+  const idempotencyKey =
+    String((input as any).idempotency_key || (input as any).idempotencyKey || '').trim() ||
+    crypto.randomUUID();
 
-    if (existingRecent && existingRecent.length > 0) {
-      console.log('[saveReservation] Found existing reservation already created:', existingRecent[0].id);
-      return existingRecent[0] as Reservation;
-    }
+  const res = await apiFetch('/api/reservations', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify({
+      ...sanitizedInput,
+      idempotency_key: idempotencyKey,
+    }),
+  });
+
+  if (!res?.reservation) {
+    throw new Error(res?.message || 'Failed to create reservation.');
   }
 
-  const { data, error } = await supabase
-    .from('reservations')
-    .insert(rawPayload)
-    .select('*')
-    .single();
-  if (error) {
-    if (error.code === '23P01' || error.message?.includes('INVALID_STAY_DATES')) {
-      throw new Error('Check-out date must be after check-in date.');
-    }
-    if (error.code === '23P02' || error.message?.includes('ROOM_ALREADY_BOOKED')) {
-      const { data: existingSame } = await supabase
-        .from('reservations')
-        .select('*')
-        .eq('hotel_id', hotelId)
-        .eq('room_no', rawPayload.room_no)
-        .eq('check_in_date', rawPayload.check_in_date)
-        .eq('check_out_date', rawPayload.check_out_date)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      if (existingSame && existingSame.length > 0 && existingSame[0].guest_name === rawPayload.guest_name) {
-        return existingSame[0] as Reservation;
-      }
-      throw new Error(`Room ${rawPayload.room_no} is already booked for part of this stay. Please choose another room.`);
-    }
-    throw error;
-  }
-  const res = data as Reservation;
-  dispatchChannelEvent('RESERVATION_CREATED', {
-    startDate: res.check_in_date,
-    endDate: res.check_out_date,
-    room_no: res.room_no,
-    room_id: res.room_id,
-  }).catch(e => console.warn('[saveReservation] Auto-sync warning:', e));
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
   }
-
-  if (toNum(res.advance_paid) > 0) {
-    const paymentDate = res.check_in_date || (new Date()).toISOString().slice(0, 10);
-    const paymentMethod = res.payment_mode || (toNum(res.pay_bank) > 0 ? 'Bank' : toNum(res.pay_upi) > 0 ? 'UPI' : toNum(res.pay_card) > 0 ? 'Card' : 'Cash');
-    Promise.resolve(supabase.from('booking_timeline').insert({
-      hotel_id: hotelId,
-      reservation_id: res.id,
-      event_type: 'advance_payment',
-      event_description: `Advance payment for reservation: ${res.guest_name}`,
-      event_amount: toNum(res.advance_paid),
-      event_data: {
-        payment_date: paymentDate,
-        business_date: paymentDate,
-        payment_method: paymentMethod,
-        pay_cash: res.pay_cash ?? 0,
-        pay_bank: res.pay_bank ?? 0,
-        pay_upi: res.pay_upi ?? 0,
-        pay_card: res.pay_card ?? 0,
-      },
-      performed_by: 'STAFF',
-    })).catch(() => {});
-  }
-
-  return res;
+  return {
+    ...res.reservation,
+    _emailDelivery: res.emailDelivery,
+    _emailStatus: res.emailStatus,
+    confirmationToken: res.confirmationToken,
+    _confirmationToken: res.confirmationToken,
+  };
 };
 
 export const saveReservations = async (
@@ -541,8 +346,6 @@ export const saveReservations = async (
     return [single];
   }
 
-  const hotelId = getCurrentHotelId();
-
   // Validate dates & emails for all items in batch
   for (const input of sanitizedInputs) {
     const ci = (input.check_in_date || '').slice(0, 10);
@@ -561,105 +364,45 @@ export const saveReservations = async (
 
   // Ensure all share the exact same group_id
   const sharedGroupId = sanitizedInputs[0].group_id || (sanitizedInputs.length > 1 ? crypto.randomUUID() : undefined);
+  const idempotencyKey =
+    String((sanitizedInputs[0] as any)?.idempotency_key || (sanitizedInputs[0] as any)?.idempotencyKey || '').trim() ||
+    sharedGroupId ||
+    crypto.randomUUID();
+
   const normalizedInputs = sanitizedInputs.map((i) => ({
     ...i,
+    ...sanitizeReservationPayload(i as Record<string, any>),
+    ...(i.room_category_id !== undefined ? { room_category_id: i.room_category_id } : {}),
+    ...((i as any).allowEmptyEmail !== undefined ? { allowEmptyEmail: (i as any).allowEmptyEmail } : {}),
+    ...((i as any).allowBackdated !== undefined ? { allowBackdated: (i as any).allowBackdated } : {}),
+    ...((i as any).is_ota !== undefined ? { is_ota: (i as any).is_ota } : {}),
     group_id: sharedGroupId,
+    idempotency_key: idempotencyKey,
   }));
 
-  // Try authoritative batch backend endpoint
-  try {
-    const res = await apiFetch('/api/reservations', {
-      method: 'POST',
-      body: JSON.stringify(normalizedInputs),
-    });
-    if (res?.reservations && Array.isArray(res.reservations) && res.reservations.length > 0) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
-      }
-      return res.reservations.map((r: any, idx: number) => ({
-        ...r,
-        _emailDelivery: idx === 0 ? res.emailDelivery : undefined,
-        _emailStatus: idx === 0 ? res.emailStatus : undefined,
-        confirmationToken: idx === 0 ? res.confirmationToken : undefined,
-        _confirmationToken: idx === 0 ? res.confirmationToken : undefined,
-      }));
-    }
-  } catch (err: any) {
-    if (
-      err?.code === 'ROOM_ALREADY_BOOKED' ||
-      err?.code === 'ROOM_ASSIGNMENT_CONFLICT' ||
-      err?.code === 'INVALID_STAY_DATES' ||
-      err?.code === 'RESERVATION_DUPLICATE' ||
-      err?.code === 'GUEST_EMAIL_REQUIRED' ||
-      err?.code === 'INVALID_GUEST_EMAIL' ||
-      err?.code === 'DUPLICATE_ROOM_IN_BOOKING' ||
-      err?.status === 409 ||
-      err?.status === 422
-    ) {
-      throw new Error(err.message || 'Validation error');
-    }
-    console.warn('[saveReservations] Backend call deferred to direct database update:', err?.message || err);
-  }
+  const res = await apiFetch('/api/reservations', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(normalizedInputs),
+  });
 
-  // Fallback: Direct batch Supabase insert (only if not already created)
-  if (sharedGroupId) {
-    const { data: existingGroup } = await supabase
-      .from('reservations')
-      .select('*')
-      .eq('hotel_id', hotelId)
-      .eq('group_id', sharedGroupId);
-
-    if (existingGroup && existingGroup.length >= normalizedInputs.length) {
-      console.log(`[saveReservations] Found ${existingGroup.length} reservations already created for group ${sharedGroupId}`);
-      return existingGroup as Reservation[];
-    }
-  }
-
-  const rawPayloads = normalizedInputs.map((input) =>
-    sanitizeReservationPayload({ ...input, hotel_id: hotelId })
-  );
-
-  const { data, error } = await supabase
-    .from('reservations')
-    .insert(rawPayloads)
-    .select('*');
-
-  if (error) {
-    if (error.code === '23P01' || error.message?.includes('INVALID_STAY_DATES')) {
-      throw new Error('Check-out date must be after check-in date.');
-    }
-    if (error.code === '23P02' || error.message?.includes('ROOM_ALREADY_BOOKED')) {
-      if (sharedGroupId) {
-        const { data: existingGroup } = await supabase
-          .from('reservations')
-          .select('*')
-          .eq('hotel_id', hotelId)
-          .eq('group_id', sharedGroupId);
-
-        if (existingGroup && existingGroup.length >= normalizedInputs.length) {
-          return existingGroup as Reservation[];
-        }
-      }
-      throw new Error('One or more selected rooms are already booked for these dates.');
-    }
-    throw error;
-  }
-
-  const created = (data as Reservation[]) ?? [];
-  for (const r of created) {
-    dispatchChannelEvent('RESERVATION_CREATED', {
-      startDate: r.check_in_date,
-      endDate: r.check_out_date,
-      room_no: r.room_no,
-      room_id: r.room_id,
-    }).catch((e) => console.warn('[saveReservations] Auto-sync warning:', e));
+  if (!res?.reservations || !Array.isArray(res.reservations) || res.reservations.length === 0) {
+    throw new Error(res?.message || 'Failed to create reservations.');
   }
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('hotel_mantri_reservations_updated'));
   }
 
-  return created;
+  return res.reservations.map((r: any, idx: number) => ({
+    ...r,
+    _emailDelivery: idx === 0 ? res.emailDelivery : undefined,
+    _emailStatus: idx === 0 ? res.emailStatus : undefined,
+    confirmationToken: idx === 0 ? res.confirmationToken : undefined,
+    _confirmationToken: idx === 0 ? res.confirmationToken : undefined,
+  }));
 };
 
 export const updateReservationStatus = async (

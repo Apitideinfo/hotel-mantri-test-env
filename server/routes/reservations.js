@@ -439,7 +439,7 @@ router.post('/check-availability', checkAuth, async (req, res) => {
  * POST /api/reservations
  * Authoritative atomic creation of single or multi-room reservation.
  */
-router.post('/', checkAuth, async (req, res) => {
+router.post('/', checkAuth, forbidRoles(['housekeeping']), async (req, res) => {
   try {
     const hotelId = req.hotelId || req.auth?.hotelId;
     const userId = req.user?.id || req.auth?.userId || null;
@@ -584,10 +584,12 @@ router.post('/', checkAuth, async (req, res) => {
     }
 
     const status = err.status || 500;
+    console.error(`[API /reservations] [${req.requestId || 'NO_REQ_ID'}] POST error (${status}):`, err?.code || 'ERR', err?.message);
     res.status(status).json({
       success: false,
       code: err.code || 'RESERVATION_CREATE_FAILED',
-      message: err.message || 'Failed to create reservation.',
+      message: status >= 500 ? 'Failed to create reservation. Please try again.' : (err.message || 'Failed to create reservation.'),
+      requestId: req.requestId || null,
       conflictingReservation: err.conflictingReservation || null,
       existingReservation: err.existingReservation || null,
     });
@@ -598,7 +600,7 @@ router.post('/', checkAuth, async (req, res) => {
  * PUT /api/reservations/:id
  * Authoritative atomic update of a reservation.
  */
-router.put('/:id', checkAuth, async (req, res) => {
+router.put('/:id', checkAuth, forbidRoles(['housekeeping']), async (req, res) => {
   try {
     const hotelId = req.hotelId || req.auth?.hotelId;
     const userId = req.user?.id || req.auth?.userId || null;
@@ -649,10 +651,12 @@ router.put('/:id', checkAuth, async (req, res) => {
     });
   } catch (err) {
     const status = err.status || 500;
+    console.error(`[API /reservations/:id] [${req.requestId || 'NO_REQ_ID'}] PUT error (${status}):`, err?.code || 'ERR', err?.message);
     res.status(status).json({
       success: false,
       code: err.code || 'RESERVATION_UPDATE_FAILED',
-      message: err.message || 'Failed to update reservation.',
+      message: status >= 500 ? 'Failed to update reservation. Please try again.' : (err.message || 'Failed to update reservation.'),
+      requestId: req.requestId || null,
       conflictingReservation: err.conflictingReservation || null,
     });
   }
