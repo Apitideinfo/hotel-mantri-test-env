@@ -20,6 +20,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { supabase } from '@/lib/supabase';
 import { getCurrentHotelId } from '@/lib/api';
 import { getCategoryAvailability, sendReservationConfirmationWhatsApp } from '@/lib/api-reservations';
+import { formatBookingId } from '@/lib/bookingId';
 import { buildReservationInputs, type RoomDetailConfig } from '@/lib/reservationFormHelpers';
 import { searchGuests } from '@/lib/api-crm';
 import type { Guest } from '@/lib/types-crm';
@@ -1071,13 +1072,14 @@ export const NewReservationWizard = ({
     const dedupMob = cleanMob.startsWith('9191') && cleanMob.length === 14 ? cleanMob.slice(2) : cleanMob.startsWith('0') && cleanMob.length === 11 ? cleanMob.slice(1) : cleanMob;
     const fullWaPhone = dedupMob.length === 10 ? `91${dedupMob}` : dedupMob;
     const resId = savedReservationId || (success && (success[0] as any)?.id);
-    const bookingCode = resId ? `HM-${resId.slice(0, 8).toUpperCase()}` : 'CONFIRMED';
+    const hotelDisplayName = settings?.hotel_name?.trim() || 'Hotel Mantri';
+    const bookingCode = formatBookingId(resId, hotelDisplayName) || 'CONFIRMED';
     const roomSummaryText = roomRows.map((r, i) => `Room ${i + 1}: ${r.categoryName} (${r.roomNo !== 'Unassigned' ? r.roomNo : 'Allocated at Check-in'})`).join('\n• ');
 
     const waMsg = encodeURIComponent(
-      `🏨 *Hotel Mantri - Reservation Confirmed*\n\n` +
+      `🏨 *${hotelDisplayName} - Reservation Confirmed*\n\n` +
       `Dear *${guestName || 'Guest'}*,\n` +
-      `Thank you for choosing Hotel Mantri! Your booking is confirmed.\n\n` +
+      `Thank you for choosing ${hotelDisplayName}! Your booking is confirmed.\n\n` +
       `📋 *Booking ID:* ${bookingCode}\n` +
       `📅 *Check-In:* ${checkIn}\n` +
       `📅 *Check-Out:* ${checkOut} (${nights} Night${nights > 1 ? 's' : ''})\n` +
@@ -1167,8 +1169,7 @@ export const NewReservationWizard = ({
   if (success) {
     const targetReservationId = savedReservationId || (success[0] as any)?.id || '';
     const bookingIdentifier = targetReservationId || success[0].group_id || '';
-    const shortId = bookingIdentifier ? bookingIdentifier.slice(0, 8).toUpperCase() : '';
-    const confirmNo = shortId ? `HM-${shortId}` : 'CONFIRMED';
+    const confirmNo = formatBookingId(bookingIdentifier, settings?.hotel_name) || 'CONFIRMED';
     const recipientEmail = emailDelivery?.recipientEmail || email.trim();
     const isMultiRoom = success.length > 1;
 

@@ -22,6 +22,7 @@ import type { Reservation } from './types-reservations';
 import type { HotelSettings } from './types';
 import { previewPDF, downloadPDF } from './pdf';
 import { formatExtraPersonSummary, normalizeExtraPersonDetails } from './extraPerson';
+import { formatBookingId, getHotelBookingPrefix, getHotelFileSlug } from './bookingId';
 
 // ─── Color Palette ────────────────────────────────────────────────────────────
 
@@ -344,8 +345,7 @@ export function buildReservationConfirmationPdf(options: ReservationPdfOptions):
   const otaMatch = rawNote.match(/\[OTA_BOOKING_ID:\s*([^\]]+)\]/i) || rawNote.match(/\[AIOSELL_BOOKING_ID:\s*([^\]]+)\]/i);
   const otaBookingId = otaMatch && otaMatch[1] ? otaMatch[1].trim() : '';
 
-  const shortId = (reservation.id || '').slice(0, 8).toUpperCase();
-  const confirmationNumber = otaBookingId || `HM-RES-${shortId}`;
+  const confirmationNumber = otaBookingId || formatBookingId(reservation.id, hotelName, true);
   const bookingDate = fmtDateReadable(reservation.created_at || new Date().toISOString());
 
   let bookingSource = reservation.source_name || reservation.source_category || (otaBookingId ? 'Online Travel Agent' : 'Direct');
@@ -931,7 +931,8 @@ export function previewReservationConfirmationPdf(options: ReservationPdfOptions
 export function downloadReservationConfirmationPdf(options: ReservationPdfOptions): void {
   const doc = buildReservationConfirmationPdf(options);
   const shortId = (options.reservation.id || '').slice(0, 8).toUpperCase();
-  const filename = `Hotel-Mantri-Reservation-Confirmation-HM-${shortId}-v${options.version || 1}.pdf`;
+  const hotelName = options.settings?.hotel_name || 'Hotel Mantri';
+  const filename = `${getHotelFileSlug(hotelName)}-Reservation-Confirmation-${getHotelBookingPrefix(hotelName)}-${shortId}-v${options.version || 1}.pdf`;
   downloadPDF(doc, filename);
 }
 

@@ -33,6 +33,7 @@ import {
 } from './whatsappOutboxService.js';
 import { resolveHotelOwnerWhatsApp } from './dailySummaryService.js';
 import { resolveHotelOwnerEmail } from './notificationService.js';
+import { formatBookingId } from '../utils/bookingId.js';
 import {
   generateAndStoreReservationConfirmation,
   updateDocumentDeliveryStatus,
@@ -294,14 +295,14 @@ export const buildOtaOwnerConfirmationEmail = ({
   isCancellation = false,
   version = 1,
 }) => {
-  const shortId = (reservationId || '').slice(0, 8).toUpperCase();
+  const fallbackId = formatBookingId(reservationId, hotelName) || `HM-${(reservationId || '').slice(0, 8).toUpperCase()}`;
   const titlePrefix = isCancellation
     ? 'OTA Reservation Cancelled'
     : isModification
       ? `OTA Reservation Modified (v${version})`
       : 'New OTA Reservation';
 
-  const subject = `${titlePrefix} – ${hotelName} – Reservation #${confirmationNumber || `HM-${shortId}`}`;
+  const subject = `${titlePrefix} – ${hotelName} – Reservation #${confirmationNumber || fallbackId}`;
 
   const text = `
 Dear Hotel Owner,
@@ -310,7 +311,7 @@ A new reservation has been received through ${bookingSource}.
 
 Reservation Details
 -------------------
-Reservation ID: HM-${shortId}
+Reservation ID: ${confirmationNumber || fallbackId}
 OTA: ${bookingSource}${otaBookingId ? ` (ID: ${otaBookingId})` : ''}
 Guest: ${guestName}
 Check-in: ${formatDateReadable(checkIn)}
@@ -346,7 +347,7 @@ ${hotelName}
     <div style="background-color: #0d476d; padding: 24px; text-align: left;">
       <h1 style="color: #ffffff; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.5px;">${hotelName}</h1>
       <p style="color: #93c5fd; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">
-        ${titlePrefix} &bull; #${confirmationNumber || `HM-${shortId}`}
+        ${titlePrefix} &bull; #${confirmationNumber || fallbackId}
       </p>
     </div>
     <div style="background-color: #c99736; height: 3px;"></div>
@@ -362,7 +363,7 @@ ${hotelName}
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; background-color: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
         <tr>
           <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 600; width: 35%;">Reservation ID</td>
-          <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 700; color: #0d476d;">HM-${shortId}</td>
+          <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 700; color: #0d476d;">${confirmationNumber || fallbackId}</td>
         </tr>
         <tr>
           <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 600;">OTA / Channel</td>
@@ -456,8 +457,7 @@ export const buildCustomerConfirmationEmail = ({
   version = 1,
   paymentUrl = null,
 }) => {
-  const shortId = (reservationId || '').slice(0, 8).toUpperCase();
-  const bookingId = confirmationNumber || `HM-RES-${shortId}`;
+  const bookingId = confirmationNumber || formatBookingId(reservationId, hotelName, true);
   const subject = `Booking Confirmation — ${hotelName} — ${bookingId}`;
 
   const text = `
@@ -687,7 +687,7 @@ export const buildReservationConfirmationWhatsAppText = ({
   const lines = [
     `${icon} *${hotelName} — ${title}*`,
     '',
-    `*Reservation:* HM-${shortId}`,
+    `*Reservation:* ${confirmationNumber || formatBookingId(reservationId, hotelName)}`,
     otaBookingId ? `*Channel:* ${bookingSource} (ID: ${otaBookingId})` : `*Source:* ${bookingSource}`,
     `*Guest:* ${guestName}`,
     `*Dates:* ${formatDateReadable(checkIn)} → ${formatDateReadable(checkOut)} (${nights} Night${nights > 1 ? 's' : ''})`,
@@ -796,9 +796,6 @@ export const generateAndDeliverConfirmation = async ({
   const advanceVal = Number(resRecord.advance_paid) || 0;
   const dueVal = Math.max(0, totalVal - advanceVal);
 
-  const shortId = (resRecord.id || '').slice(0, 8).toUpperCase();
-  const confirmationNumber = `HM-RES-${shortId}`;
-
   // Fetch hotel info for branding
   const hotelObj = (await supabaseServiceRole.from('hotels').select('*').eq('id', hotelId).maybeSingle()).data || {};
   const settingsObj = (await supabaseServiceRole.from('hotel_settings').select('*').eq('id', hotelId).maybeSingle()).data || {};
@@ -806,6 +803,8 @@ export const generateAndDeliverConfirmation = async ({
   const hotelPhone = settingsObj.phone || hotelObj.phone || '';
   const hotelEmail = settingsObj.email || hotelObj.email || '';
   const hotelAddress = settingsObj.address || hotelObj.address || '';
+
+  const confirmationNumber = formatBookingId(resRecord.id, hotelName, true);
 
   // 4. Step 2: Resolve Authoritative Recipient based on Booking Source
   const recipientResolution = await resolveReservationNotificationRecipient({
@@ -1204,7 +1203,7 @@ export const generateAndDeliverConfirmation = async ({
       const metaTemplate = buildMetaBookingConfirmationTemplate({
         templateName: templateNameToUse,
         guestName: resRecord.guest_name || 'Guest',
-        bookingId: confirmationNumber || (resRecord.id ? `HM-RES-${resRecord.id.slice(0, 8).toUpperCase()}` : 'HM-RES'),
+        bookingId: confirmationNumber || (resRecord.id ? formatBookingId(resRecord.id, hotelName, true) : 'HM-RES'),
         confirmationNumber,
         reservationReference: confirmationNumber,
         roomNo: resRecord.room_no && resRecord.room_no.toLowerCase() !== 'unassigned' ? resRecord.room_no : 'Unassigned',

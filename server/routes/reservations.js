@@ -12,6 +12,7 @@ import express from 'express';
 import { supabaseServiceRole } from '../supabaseClient.js';
 import { requireHotelAccess as checkAuth, resolveAuthorizedHotel, forbidRoles, requireRoles, requireSuperAdmin } from '../middleware/auth.js';
 import { pdfRateLimiter } from '../middleware/rateLimiter.js';
+import { formatBookingId, getHotelBookingPrefix, getHotelFileSlug } from '../utils/bookingId.js';
 import {
   generateGuestConfirmationToken,
   verifyGuestReservationToken,
@@ -1155,7 +1156,7 @@ router.get('/:id/confirmation', checkAuth, async (req, res) => {
       const waText = buildReservationConfirmationWhatsAppText({
         hotelName: ownerWhatsApp.hotelName || 'Hotel Mantri',
         reservationId: id,
-        confirmationNumber: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
+        confirmationNumber: formatBookingId(id, ownerWhatsApp.hotelName, true),
         otaBookingId: reservation.remarks || '',
         bookingSource: reservation.source_name || reservation.source_category || (isOta ? 'OTA' : 'Direct'),
         guestName: reservation.guest_name || 'Guest',
@@ -1539,7 +1540,7 @@ router.post('/:id/confirmation/send-email', checkAuth, async (req, res) => {
       emailContent = buildOtaOwnerConfirmationEmail({
         hotelName,
         reservationId: id,
-        confirmationNumber: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
+        confirmationNumber: formatBookingId(id, hotelName, true),
         otaBookingId: recipientResolution.otaBookingId || reservation.remarks || '',
         bookingSource: recipientResolution.sourceName || reservation.source_name || 'OTA',
         guestName: reservation.guest_name || 'Guest',
@@ -1565,7 +1566,7 @@ router.post('/:id/confirmation/send-email', checkAuth, async (req, res) => {
         hotelEmail,
         hotelAddress,
         reservationId: id,
-        confirmationNumber: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
+        confirmationNumber: formatBookingId(id, hotelName, true),
         bookingDate: reservation.created_at || new Date().toISOString(),
         bookingSource: reservation.source_name || reservation.source_category || 'Walk-in',
         guestName: reservation.guest_name || 'Guest',
@@ -1699,12 +1700,12 @@ router.post('/:id/confirmation/send-whatsapp', checkAuth, async (req, res) => {
     const host = req.headers['x-forwarded-host'] || req.headers.host;
     const baseUrl = process.env.APP_URL || process.env.PUBLIC_URL || `${protocol}://${host}`;
     const pdfUrl = `${baseUrl}/api/reservations/${id}/confirmation/pdf`;
-    const fileName = targetDoc?.file_name || `Hotel-Mantri-Reservation-HM-${id.slice(0, 8).toUpperCase()}.pdf`;
+    const fileName = targetDoc?.file_name || `${getHotelFileSlug(hotelName)}-Reservation-${getHotelBookingPrefix(hotelName)}-${id.slice(0, 8).toUpperCase()}.pdf`;
 
     let waText = buildReservationConfirmationWhatsAppText({
       hotelName,
       reservationId: id,
-      confirmationNumber: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
+      confirmationNumber: formatBookingId(id, hotelName, true),
       otaBookingId: reservation.remarks || '',
       bookingSource: reservation.source_name || reservation.source_category || 'Direct',
       guestName: reservation.guest_name || 'Guest',
@@ -1730,8 +1731,8 @@ router.post('/:id/confirmation/send-whatsapp', checkAuth, async (req, res) => {
     const metaTemplate = buildMetaBookingConfirmationTemplate({
       guestName: reservation.guest_name || 'Guest',
       hotelName,
-      bookingId: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
-      confirmationNumber: `HM-RES-${id.slice(0, 8).toUpperCase()}`,
+      bookingId: formatBookingId(id, hotelName, true),
+      confirmationNumber: formatBookingId(id, hotelName, true),
       roomNo: reservation.room_no && reservation.room_no.toLowerCase() !== 'unassigned' ? reservation.room_no : 'Unassigned',
       roomDetails: roomInfo,
       checkIn: formatDateReadable(checkIn),

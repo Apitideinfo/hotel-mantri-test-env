@@ -24,6 +24,7 @@ import { fmtMoney, fmtInt, toNum, calcGstFull, addDays, calcStayNights } from '@
 import { apiFetch } from '@/lib/api-fetch';
 import { supabase } from '@/lib/supabase';
 import { validateReservationForm, buildReservationInputs } from '@/lib/reservationFormHelpers';
+import { formatBookingId, getHotelBookingPrefix, getHotelFileSlug } from '@/lib/bookingId';
 import {
   ALL_SOURCE_TYPES,
   synchronizeSourceAndType,
@@ -364,7 +365,9 @@ export const NewBookingModal = ({
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
-      const downloadName = `Hotel-Mantri-Voucher-HM-${savedReservationId.slice(0, 8).toUpperCase()}.pdf`;
+      const hotelSlug = getHotelFileSlug(settings?.hotel_name);
+      const hotelPrefix = getHotelBookingPrefix(settings?.hotel_name);
+      const downloadName = `${hotelSlug}-Voucher-${hotelPrefix}-${savedReservationId.slice(0, 8).toUpperCase()}.pdf`;
       a.download = downloadName;
       document.body.appendChild(a);
       a.click();
@@ -433,8 +436,7 @@ export const NewBookingModal = ({
   // ── Success Modal View (Celebratory Congratulations Popup) ──
   if (success) {
     const bookingIdentifier = savedReservationId || success[0].group_id || '';
-    const shortId = bookingIdentifier ? bookingIdentifier.slice(0, 8).toUpperCase() : '';
-    const confirmNo = shortId ? `HM-RES-${shortId}` : '';
+    const confirmNo = formatBookingId(bookingIdentifier, settings?.hotel_name, true);
     const recipientEmail = emailDelivery?.recipientEmail || email.trim();
     const isMultiRoom = success.length > 1;
 

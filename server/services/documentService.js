@@ -17,6 +17,7 @@ import {
   generateReservationPdfBase64,
   buildReservationConfirmationPdf,
 } from './reservationPdfService.js';
+import { formatBookingId, getHotelFileSlug } from '../utils/bookingId.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -437,9 +438,9 @@ export const generateAndStoreReservationConfirmation = async ({
   }
 
   // 4. Generate Professional PDF
-  const shortId = (resRecord.id || '').slice(0, 8).toUpperCase();
-  const bookingRef = resRecord.booking_reference || resRecord.reservation_no || `HM-${shortId}`;
-  const fileName = `HotelMantri-Booking-${bookingRef}.pdf`;
+  const docHotelName = settings?.hotel_name || hotel?.hotel_name || 'Hotel Mantri';
+  const bookingRef = resRecord.booking_reference || resRecord.reservation_no || formatBookingId(resRecord.id, docHotelName);
+  const fileName = `${getHotelFileSlug(docHotelName)}-Booking-${bookingRef}.pdf`;
 
   let pdfBuffer;
   try {

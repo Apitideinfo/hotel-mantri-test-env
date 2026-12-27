@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import {
   downloadReservationConfirmationPdf,
 } from '@/lib/pdf-reservation';
+import { formatBookingId } from '@/lib/bookingId';
 
 interface Props {
   reservation: Reservation;
@@ -138,7 +139,7 @@ export const ReservationConfirmationModal: React.FC<Props> = ({
   const [customPhone, setCustomPhone] = useState('');
 
   const shortId = (reservation.id || '').slice(0, 8).toUpperCase();
-  const confirmationNumber = `HM-RES-${shortId}`;
+  const confirmationNumber = formatBookingId(reservation.id, settings?.hotel_name, true);
 
   const fetchConfirmationInfo = useCallback(async () => {
     try {

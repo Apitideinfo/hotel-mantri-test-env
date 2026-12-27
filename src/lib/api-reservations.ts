@@ -15,6 +15,7 @@ import type {
 } from './types-reservations';
 import { isValidEmail } from './types-reservations';
 import { getSourceCategoryFromType } from './sourceClassification';
+import { formatBookingId } from './bookingId';
 
 export { getRoomChartForDateRange };
 
@@ -2334,8 +2335,7 @@ export const getReservationConfirmationData = async (
 
   const sourceType = (isOta ? 'OTA' : 'MANUAL') as 'OTA' | 'MANUAL';
   const sourceName = reservation.source_name || reservation.source_category || (isOta ? 'OTA' : 'Direct');
-  const shortId = (reservation.id || '').slice(0, 8).toUpperCase();
-  const confirmationNumber = otaBookingId || `HM-RES-${shortId}`;
+  const confirmationNumber = otaBookingId || formatBookingId(reservation.id, hotelName, true);
 
   // 9. Resolve contacts according to Section 12 rule:
   // Manual -> Guest email. OTA -> Owner email.

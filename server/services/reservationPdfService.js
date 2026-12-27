@@ -22,6 +22,7 @@ import jsPDFModule from 'jspdf';
 import autoTableModule from 'jspdf-autotable';
 import { supabaseServiceRole } from '../supabaseClient.js';
 import { fetchLogoAsBase64, getHotelBranding } from './hotelBrandingService.js';
+import { formatBookingId } from '../utils/bookingId.js';
 
 const jsPDF = typeof jsPDFModule === 'function' ? jsPDFModule : (jsPDFModule.jsPDF || jsPDFModule.default);
 const autoTable = typeof autoTableModule === 'function' ? autoTableModule : (autoTableModule.default || autoTableModule.autoTable);
@@ -403,8 +404,8 @@ export const buildReservationConfirmationViewModel = async ({
   const otaMatch = rawNote.match(/\[OTA_BOOKING_ID:\s*([^\]]+)\]/i) || rawNote.match(/\[AIOSELL_BOOKING_ID:\s*([^\]]+)\]/i);
   const otaBookingId = otaMatch && otaMatch[1] ? otaMatch[1].trim() : '';
 
-  const shortId = (reservation.id || '').slice(0, 8).toUpperCase();
-  const confirmationNumber = otaBookingId || `HM-RES-${shortId}`;
+  const hotelNameForPrefix = hotel.name || settings.hotel_name || options.hotel?.hotel_name || '';
+  const confirmationNumber = otaBookingId || formatBookingId(reservation.id, hotelNameForPrefix, true);
 
   let bookingSource = reservation.source_name || reservation.source_category || (otaBookingId ? 'Online Travel Agent' : 'Direct');
   let sourceType = 'By Phone';
@@ -514,7 +515,7 @@ export const buildReservationConfirmationPdf = (options) => {
   };
 
   const res = vm ? vm.reservation : {
-    bookingId: `HM-RES-${(options.reservation?.id || '').slice(0, 8).toUpperCase()}`,
+    bookingId: formatBookingId(options.reservation?.id, hotel.name, true),
     bookingDate: fmtDateReadable(options.reservation?.created_at),
     bookingSource: options.reservation?.source_name || options.reservation?.source_category || 'Direct',
     sourceType: 'By Phone',
